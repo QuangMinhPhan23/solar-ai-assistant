@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -16,13 +17,21 @@ class Settings(BaseSettings):
     database_url: str = "postgresql://postgres:postgres@localhost:5432/solar_assistant"
     db_schema: str = "public"  # tests point this at a throwaway schema
 
-    # OpenAI
-    openai_api_key: SecretStr | None = None
-    chat_model: str = "gpt-5-mini"
-    embedding_model: str = "text-embedding-3-small"
-    embedding_dimensions: int = 1536
-    max_completion_tokens: int = 8000  # reasoning model: covers reasoning plus the answer
+    # Claude (chat and tool calling). Credentials: ANTHROPIC_API_KEY here or in the environment,
+    # or an `ant auth login` profile, which the SDK finds by itself.
+    anthropic_api_key: SecretStr | None = None
+    chat_model: str = "claude-opus-5-5"
+    effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"  # output_config.effort
+    # On a safety decline, the API reruns the request on a fallback model it picks
+    # (fallbacks="default"). Turn off for a chat_model without server-side fallbacks.
+    refusal_fallbacks: bool = True
+    max_tokens: int = 16000  # thinking plus the reply, per model call
     agent_max_rounds: int = 6
+
+    # Local embeddings (fastembed, ONNX, no key). The vector size must match db/schema.sql.
+    embedding_model: str = "BAAI/bge-small-en-v1.5"
+    embedding_dimensions: int = 384
+    embedding_cache_dir: str = ".cache/fastembed"  # model files, about 70 MB, gitignored
 
     # System constants (from the assignment spec)
     dc_capacity_kwp: float = 1058.4  # P_STC, kWp

@@ -26,13 +26,14 @@ CREATE TABLE IF NOT EXISTS solar_readings (
 
 CREATE INDEX IF NOT EXISTS solar_readings_ts_idx ON solar_readings (ts);
 
--- Document chunks for retrieval. embedding is text-embedding-3-small, 1,536 dimensions.
+-- Document chunks for retrieval. embedding is BAAI/bge-small-en-v1.5 (fastembed, local), 384
+-- dimensions; app/config.py embedding_dimensions must match.
 CREATE TABLE IF NOT EXISTS document_chunks (
     id           bigserial PRIMARY KEY,
     source       text NOT NULL,
     chunk_index  integer NOT NULL,
     content      text NOT NULL,
-    embedding    vector(1536) NOT NULL,
+    embedding    vector(384) NOT NULL,
     content_tsv  tsvector GENERATED ALWAYS AS (to_tsvector('english', content)) STORED,
     UNIQUE (source, chunk_index)
 );
@@ -48,7 +49,7 @@ CREATE INDEX IF NOT EXISTS document_chunks_tsv_idx
 -- so a full-sentence question still matches chunks that contain only some of its words.
 CREATE OR REPLACE FUNCTION hybrid_search(
     query_text       text,
-    query_embedding  vector(1536),
+    query_embedding  vector(384),
     match_count      integer,
     rrf_k            integer DEFAULT 60
 )

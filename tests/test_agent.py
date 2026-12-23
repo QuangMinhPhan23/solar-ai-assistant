@@ -1,4 +1,4 @@
-"""The agent loop against a fake OpenAI client: no network, no database."""
+"""The agent loop against a fake Claude client: no network, no database."""
 
 from __future__ import annotations
 
@@ -8,12 +8,18 @@ from types import SimpleNamespace
 
 from pydantic import BaseModel
 
-from app.agent import build_system_prompt, latest_complete_month, run_agent
+from app.agent import (
+    FALLBACK_BETA,
+    REFUSAL_ANSWER,
+    build_system_prompt,
+    latest_complete_month,
+    run_agent,
+)
 from app.config import Settings
 from app.tools.common import DataRange, DateRangeInput, ToolSpec
 
 DATA_RANGE = DataRange(datetime(2024, 1, 1), datetime(2025, 8, 23, 0, 55), 164_484)
-SETTINGS = Settings(openai_api_key="test", _env_file=None)
+SETTINGS = Settings(_env_file=None)
 
 
 class EchoOutput(BaseModel):
@@ -33,145 +39,164 @@ TOOLS = {
     "echo": ToolSpec("echo", "Echo the range.", DateRangeInput, echo_run),
     "boom": ToolSpec("boom", "Always fails.", DateRangeInput, boom_run),
 }
+JAN = {"start_date": "2024-01-01", "end_date": "2024-01-31"}
 
 
-def tool_call(call_id: str, name: str, arguments: dict | str) -> SimpleNamespace:
-    args = arguments if isinstance(arguments, str) else json.dumps(arguments)
+def thinking(signature: str = "sig") -> SimpleNamespace:
+    return SimpleNamespace(type="thinking", thinking="", signature=signature)
+
+
+def text(value: str) -> SimpleNamespace:
+    return SimpleNamespace(type="text", text=value)
+
+
+def tool_use(call_id: str, name: str, arguments: dict) -> SimpleNamespace:
+    return SimpleNamespace(type="tool_use", id=call_id, name=name, input=arguments)
+
+
+def response(*blocks, stop_reason: str | None = None) -> SimpleNamespace:
+    if stop_reason is None:
+        has_tool = any(b.type == "tool_use" for b in blocks)
+        stop_reason = "tool_use" if has_tool else "end_turn"
+    usage = SimpleNamespace(input_tokens=10, output_tokens=5, cache_read_input_tokens=0)
     return SimpleNamespace(
-        id=call_id, type="function", function=SimpleNamespace(name=name, arguments=args)
+        content=list(blocks), stop_reason=stop_reason, model="claude-opus-5-5", usage=usage
     )
 
 
-def response(content: str | None = None, calls: list | None = None, finish="stop"):
-    # Extra attributes mimic the SDK object: none of them may be sent back.
-    message = SimpleNamespace(
-        role="assistant",
-        content=content,
-        tool_calls=calls,
-        refusal=None,
-        audio=None,
-        annotations=[],
-        function_call=None,
-    )
-    return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason=finish)])
+def _plain(value):
+    if isinstance(value, SimpleNamespace):
+        return {k: _plain(v) for k, v in vars(value).items()}
+    if isinstance(value, list | tuple):
+        return [_plain(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _plain(v) for k, v in value.items()}
+    return value
 
 
 class FakeClient:
     def __init__(self, responses):
         self.responses = list(responses)
         self.requests: list[dict] = []
-        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
+        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
 
     def _create(self, **kwargs):
-        self.requests.append(json.loads(json.dumps(kwargs, default=str)))
+        # Snapshot now: the loop keeps appending to the same messages list.
+        self.requests.append(json.loads(json.dumps(_plain(kwargs), default=str)))
         if len(self.responses) == 1:
             return self.responses[0]
         return self.responses.pop(0)
 
 
-def run(client, history=None):
+def run(client, history=None, settings=SETTINGS):
     history = history or [{"role": "user", "content": "PR in January 2024?"}]
-    return run_agent(history, client=client, tools=TOOLS, data_range=DATA_RANGE, settings=SETTINGS)
+    return run_agent(history, client=client, tools=TOOLS, data_range=DATA_RANGE, settings=settings)
 
 
 def test_plain_answer_without_tools():
-    client = FakeClient([response("Hello.")])
+    client = FakeClient([response(thinking(), text("Hello."))])
     result = run(client)
     assert result.answer == "Hello."
     assert result.rounds == 1
-    assert result.messages[-1] == {"role": "assistant", "content": "Hello."}
+    assert result.messages[-1]["role"] == "assistant"
 
 
-def test_assistant_message_has_only_allowed_keys():
+def test_response_content_goes_back_unchanged_with_thinking_blocks():
+    first = response(thinking("s1"), text("Let me check."), tool_use("c1", "echo", JAN))
+    client = FakeClient([first, response(text("Done."))])
+    run(client)
+    sent_assistant = client.requests[1]["messages"][1]
+    assert sent_assistant["role"] == "assistant"
+    assert [b["type"] for b in sent_assistant["content"]] == ["thinking", "text", "tool_use"]
+    assert sent_assistant["content"][0]["signature"] == "s1"
+
+
+def test_all_tool_results_go_back_in_one_user_message_even_on_failure():
     client = FakeClient(
         [
             response(
-                calls=[
-                    tool_call("c1", "echo", {"start_date": "2024-01-01", "end_date": "2024-01-31"})
-                ]
+                tool_use("a", "echo", JAN),
+                tool_use("b", "boom", JAN),
+                tool_use("c", "missing_tool", {}),
             ),
-            response("Done."),
+            response(text("Done.")),
         ]
     )
     result = run(client)
-    for message in result.messages:
-        if message["role"] == "assistant":
-            assert set(message) <= {"role", "content", "tool_calls"}
-            for call in message.get("tool_calls", []):
-                assert set(call) == {"id", "type", "function"}
-                assert set(call["function"]) == {"name", "arguments"}
-    # What the second request sent back is the same explicit dict.
-    sent_assistant = client.requests[1]["messages"][2]
-    assert set(sent_assistant) == {"role", "content", "tool_calls"}
-
-
-def test_every_tool_call_is_answered_even_on_failure():
-    client = FakeClient(
-        [
-            response(
-                calls=[
-                    tool_call("a", "echo", {"start_date": "2024-01-01", "end_date": "2024-01-31"}),
-                    tool_call("b", "boom", {"start_date": "2024-01-01", "end_date": "2024-01-31"}),
-                    tool_call("c", "missing_tool", {}),
-                    tool_call("d", "echo", "{not json"),
-                ]
-            ),
-            response("Done."),
-        ]
-    )
-    result = run(client)
-    tool_messages = {
-        m["tool_call_id"]: json.loads(m["content"]) for m in result.messages if m["role"] == "tool"
-    }
-    assert set(tool_messages) == {"a", "b", "c", "d"}
-    assert tool_messages["a"] == {"start_date": "2024-01-01", "end_date": "2024-01-31"}
-    assert tool_messages["b"]["error"] == "tool_failed"
-    assert "database fell over" in tool_messages["b"]["message"]
-    assert tool_messages["c"]["error"] == "unknown_tool"
-    assert tool_messages["d"]["error"] == "bad_arguments"
+    results_message = result.messages[2]
+    assert results_message["role"] == "user"
+    results = {r["tool_use_id"]: r for r in results_message["content"]}
+    assert set(results) == {"a", "b", "c"}
+    assert all(r["type"] == "tool_result" for r in results.values())
+    assert json.loads(results["a"]["content"]) == JAN
+    assert "is_error" not in results["a"]
+    assert results["b"]["is_error"] is True
+    assert "database fell over" in json.loads(results["b"]["content"])["message"]
+    assert json.loads(results["c"]["content"])["error"] == "unknown_tool"
+    assert [r.name for r in result.tool_calls] == ["echo", "boom", "missing_tool"]
+    assert json.loads(result.tool_calls[0].arguments) == JAN
 
 
 def test_validation_errors_go_back_to_the_model():
-    client = FakeClient(
-        [
-            response(
-                calls=[
-                    tool_call("x", "echo", {"start_date": "2024-02-01", "end_date": "2024-01-01"})
-                ]
-            ),
-            response("Fixed."),
-        ]
-    )
+    bad = {"start_date": "2024-02-01", "end_date": "2024-01-01"}
+    client = FakeClient([response(tool_use("x", "echo", bad)), response(text("Fixed."))])
     result = run(client)
-    output = json.loads(result.messages[2]["content"])
+    tool_result = result.messages[2]["content"][0]
+    output = json.loads(tool_result["content"])
     assert output["error"] == "invalid_arguments"
+    assert tool_result["is_error"] is True
     assert "before start_date" in json.dumps(output["details"])
     assert result.answer == "Fixed."
 
 
-def test_round_limit_then_forced_answer():
-    looping = response(
-        calls=[tool_call("r", "echo", {"start_date": "2024-01-01", "end_date": "2024-01-01"})]
-    )
-    client = FakeClient([looping] * 6 + [response("Forced answer.")])
+def test_round_limit_then_final_call_without_tools():
+    looping = response(tool_use("r", "echo", JAN))
+    client = FakeClient([looping] * 6 + [response(text("Final answer."))])
     result = run(client)
     assert len(client.requests) == 7
-    assert [r["tool_choice"] for r in client.requests] == ["auto"] * 6 + ["none"]
-    assert result.answer == "Forced answer."
-    # Round 6 asked for a tool: it was answered before the forced call.
-    last_request_messages = client.requests[-1]["messages"]
-    assert last_request_messages[-1]["role"] == "tool"
+    assert [r["tool_choice"] for r in client.requests] == [{"type": "auto"}] * 6 + [
+        {"type": "none"}
+    ]
+    assert result.answer == "Final answer."
+    # Round 6 asked for a tool: it was answered before the final call.
+    last_sent = client.requests[-1]["messages"][-1]
+    assert last_sent["role"] == "user"
+    assert last_sent["content"][0]["type"] == "tool_result"
 
 
-def test_request_uses_reasoning_model_parameters():
-    client = FakeClient([response("Hi.")])
+def test_request_parameters():
+    client = FakeClient([response(text("Hi."))])
     run(client)
     request = client.requests[0]
-    assert request["model"] == "gpt-5-mini"
-    assert request["max_completion_tokens"] == SETTINGS.max_completion_tokens
-    for forbidden in ("max_tokens", "temperature", "top_p"):
+    assert request["model"] == "claude-opus-5-5"
+    assert request["max_tokens"] == SETTINGS.max_tokens
+    assert request["output_config"] == {"effort": "medium"}
+    assert request["cache_control"] == {"type": "ephemeral"}
+    assert request["betas"] == [FALLBACK_BETA]
+    assert request["fallbacks"] == "default"
+    assert isinstance(request["system"], str) and "Desert Gardens" in request["system"]
+    # Rejected by Claude Opus 5.5, so never sent.
+    for forbidden in ("temperature", "top_p", "top_k", "thinking"):
         assert forbidden not in request
-    assert {t["function"]["name"] for t in request["tools"]} == {"echo", "boom"}
+    assert all(m["role"] != "system" for m in request["messages"])
+    names = {t["name"] for t in request["tools"]}
+    assert names == {"echo", "boom"}
+    assert all(t["input_schema"]["type"] == "object" for t in request["tools"])
+
+
+def test_fallbacks_can_be_turned_off():
+    client = FakeClient([response(text("Hi."))])
+    run(client, settings=Settings(_env_file=None, refusal_fallbacks=False))
+    assert "fallbacks" not in client.requests[0]
+    assert "betas" not in client.requests[0]
+
+
+def test_refusal_is_reported_and_not_appended():
+    client = FakeClient([response(stop_reason="refusal")])
+    history = [{"role": "user", "content": "Something off topic."}]
+    result = run(client, history)
+    assert result.answer == REFUSAL_ANSWER
+    assert result.messages == history
 
 
 def test_history_is_never_truncated():
@@ -180,17 +205,15 @@ def test_history_is_never_truncated():
         history.append({"role": "user", "content": f"question {i}"})
         history.append({"role": "assistant", "content": f"answer {i}"})
     history.append({"role": "user", "content": "What was my first question?"})
-    client = FakeClient([response("question 0")])
+    client = FakeClient([response(text("question 0"))])
     result = run(client, history)
-    sent = client.requests[0]["messages"]
-    assert sent[0]["role"] == "system"
-    assert sent[1:] == history
+    assert client.requests[0]["messages"] == history
     assert result.messages[: len(history)] == history
 
 
 def test_empty_answer_is_explained():
-    client = FakeClient([response(None, finish="length")])
-    assert "length" in run(client).answer
+    client = FakeClient([response(thinking(), stop_reason="max_tokens")])
+    assert "max_tokens" in run(client).answer
 
 
 def test_latest_complete_month():

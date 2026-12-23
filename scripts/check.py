@@ -4,7 +4,7 @@ Runs, in order, and exits non-zero on the first failure:
   1. the dash check: no en dash (U+2013) or em dash (U+2014) in any tracked text file
   2. ruff check (rule S608 flags SQL built by string formatting)
   3. ruff format --check
-  4. pytest -m "not db and not llm and not data"
+  4. pytest -m "not db and not llm and not data and not model"
 
 Usage: python scripts/check.py [--no-tests]
 """
@@ -96,7 +96,7 @@ def main(argv: list[str]) -> int:
         steps.append(
             (
                 "check 4/4: unit tests",
-                [*_tool("pytest"), "-q", "-m", "not db and not llm and not data"],
+                [*_tool("pytest"), "-q", "-m", "not db and not llm and not data and not model"],
             )
         )
     for label, cmd in steps:

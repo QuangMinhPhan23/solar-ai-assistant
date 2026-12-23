@@ -1,18 +1,21 @@
-"""The agent: a plain tool-calling loop on OpenAI chat completions.
+"""The agent: a plain tool-calling loop on the Claude Messages API.
 
     python -m app.agent "What was the PR in January 2024?"   # one question
     python -m app.agent                                      # interactive chat with memory
 
 Loop rules:
 - At most `agent_max_rounds` (6) model calls may ask for tools. If the last of them still asks,
-  its tool calls are answered and one final call runs with tool_choice="none".
-- The assistant message is appended as an explicit dict holding only role, content and
-  tool_calls; the SDK message object is never dumped and sent back.
-- Every tool_call_id gets a tool message, also when the tool fails. Tool output is a JSON string.
+  its tool calls are answered and one final call runs with tool_choice "none".
+- Each response's content is appended back unchanged, as the list of SDK blocks. It holds the
+  model's thinking blocks, which must go back exactly as they came; history is append-only.
+- Every tool_use block gets a tool_result, also when the tool fails (then is_error is set). All
+  results of one round go back together in a single user message. Tool output is a JSON string.
 - The full prior history is accepted and never truncated (the spec asks a memory question after
   10 turns).
-- gpt-5-mini is a reasoning model: the call sends max_completion_tokens, and no temperature or
-  top_p.
+- Claude Opus 5.5 always thinks (adaptive); output_config.effort sets how much. No temperature,
+  top_p or thinking budget is sent: the model rejects them.
+- A safety decline comes back as stop_reason "refusal". With refusal_fallbacks on, the API has
+  already retried on a fallback model before that happens, so the loop only reports it.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.config import Settings, get_settings
 from app.tools.common import DataRange, ToolSpec, get_data_range
+from app.tracing import start_trace
 
 log = logging.getLogger(__name__)
 
@@ -105,15 +109,25 @@ def _json_default(value: Any) -> Any:
     return str(value)
 
 
-def execute_tool_call(name: str, arguments: str, tools: dict[str, ToolSpec]) -> str:
-    """Run one tool call and return its output as a JSON string; never raises."""
+def execute_tool_call(
+    name: str, arguments: dict[str, Any] | str, tools: dict[str, ToolSpec]
+) -> str:
+    """Run one tool call and return its output as a JSON string; never raises.
+
+    arguments is the tool_use block's input (a dict), or a JSON string of it.
+    """
     spec = tools.get(name)
     if spec is None:
         return json.dumps({"error": "unknown_tool", "message": f"No tool named {name!r}."})
-    try:
-        raw_args = json.loads(arguments or "{}")
-    except json.JSONDecodeError as exc:
-        return json.dumps({"error": "bad_arguments", "message": f"Arguments are not JSON: {exc}"})
+    if isinstance(arguments, str):
+        try:
+            raw_args = json.loads(arguments or "{}")
+        except json.JSONDecodeError as exc:
+            return json.dumps(
+                {"error": "bad_arguments", "message": f"Arguments are not JSON: {exc}"}
+            )
+    else:
+        raw_args = arguments
     try:
         params = spec.input_model.model_validate(raw_args)
     except ValidationError as exc:
@@ -136,37 +150,60 @@ def execute_tool_call(name: str, arguments: str, tools: dict[str, ToolSpec]) -> 
     return result.model_dump_json()
 
 
+def is_error_output(output: str) -> bool:
+    """True when a tool output is a structured error (a JSON object with an "error" key)."""
+    try:
+        parsed = json.loads(output)
+    except json.JSONDecodeError:
+        return False
+    return isinstance(parsed, dict) and "error" in parsed
+
+
 # ---------------------------------------------------------------- the loop
+
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+REFUSAL_ANSWER = (
+    "The model declined to answer this request. Please rephrase the question about the PV "
+    "system or its data."
+)
 
 
 @dataclass
 class ToolCallRecord:
     name: str
-    arguments: str
+    arguments: str  # the tool input as a JSON string
     output: str
 
 
 @dataclass
 class AgentResult:
     answer: str
-    messages: list[dict[str, Any]]  # the history passed in plus every new message, no system
+    messages: list[dict[str, Any]]  # the history passed in plus every new message
     tool_calls: list[ToolCallRecord] = field(default_factory=list)
     rounds: int = 0
 
 
-def _assistant_message(message: Any) -> dict[str, Any]:
-    """Only role, content and tool_calls, built field by field from the SDK object."""
-    out: dict[str, Any] = {"role": "assistant", "content": message.content}
-    if message.tool_calls:
-        out["tool_calls"] = [
-            {
-                "id": call.id,
-                "type": "function",
-                "function": {"name": call.function.name, "arguments": call.function.arguments},
-            }
-            for call in message.tool_calls
-        ]
-    return out
+def _plain(value: Any) -> Any:
+    """SDK blocks turned into JSON-ready dicts, for tracing only (never sent back)."""
+    if hasattr(value, "model_dump"):
+        return value.model_dump(mode="json", exclude_none=True)
+    if isinstance(value, list):
+        return [_plain(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _plain(item) for key, item in value.items()}
+    return value
+
+
+def _usage(response: Any) -> dict[str, int]:
+    usage = getattr(response, "usage", None)
+    fields = ("input_tokens", "output_tokens", "cache_read_input_tokens")
+    out = {name: getattr(usage, name, None) for name in fields}
+    return {name: value for name, value in out.items() if isinstance(value, int)}
+
+
+def _text(content: list[Any]) -> str:
+    return "\n\n".join(block.text for block in content if block.type == "text").strip()
 
 
 def run_agent(
@@ -184,49 +221,87 @@ def run_agent(
 
         tools = TOOLS
     if client is None:
-        from app.llm import get_openai_client
+        from app.llm import get_claude_client
 
-        client = get_openai_client()
+        client = get_claude_client()
     data_range = data_range or get_data_range()
     if data_range is None:
         raise RuntimeError("solar_readings is empty: run python -m app.load_data first.")
 
-    system = {"role": "system", "content": build_system_prompt(data_range, settings)}
+    system = build_system_prompt(data_range, settings)
     messages: list[dict[str, Any]] = list(history)
-    definitions = [spec.openai_definition() for spec in tools.values()]
+    definitions = [spec.claude_definition() for spec in tools.values()]
     records: list[ToolCallRecord] = []
+    trace = start_trace(_plain(history[-1]) if history else None)
+    extra: dict[str, Any] = {}
+    if settings.refusal_fallbacks:
+        extra = {"betas": [FALLBACK_BETA], "fallbacks": "default"}
 
     def call(tool_choice: str) -> Any:
-        return client.chat.completions.create(
+        # Top-level cache_control caches the longest stable prefix (tools, system, history).
+        return client.beta.messages.create(
             model=settings.chat_model,
-            messages=[system, *messages],
+            max_tokens=settings.max_tokens,
+            system=system,
+            messages=messages,
             tools=definitions,
-            tool_choice=tool_choice,
-            max_completion_tokens=settings.max_completion_tokens,
+            tool_choice={"type": tool_choice},
+            output_config={"effort": settings.effort},
+            cache_control={"type": "ephemeral"},
+            **extra,
         )
+
+    def finish(answer: str, rounds: int) -> AgentResult:
+        trace.end(answer)
+        return AgentResult(answer, messages, records, rounds)
 
     rounds = 0
     while True:
         final_round = rounds >= settings.agent_max_rounds
+        sent_last = _plain(messages[-1])
         response = call("none" if final_round else "auto")
         rounds += 1
-        choice = response.choices[0]
-        message = choice.message
-        messages.append(_assistant_message(message))
-        if final_round or not message.tool_calls:
-            answer = message.content or ""
-            if not answer:
-                answer = (
-                    "I could not finish an answer "
-                    f"(finish reason: {choice.finish_reason}). Please try rephrasing."
-                )
-            return AgentResult(answer, messages, records, rounds)
-        for tool_call in message.tool_calls:
-            output = execute_tool_call(tool_call.function.name, tool_call.function.arguments, tools)
-            records.append(
-                ToolCallRecord(tool_call.function.name, tool_call.function.arguments, output)
+        content = list(response.content)
+        trace.generation(
+            model=getattr(response, "model", settings.chat_model),
+            input=sent_last,
+            output=_plain(content),
+            usage=_usage(response),
+            metadata={"stop_reason": response.stop_reason, "round": rounds},
+        )
+        if response.stop_reason == "refusal":
+            # Nothing is appended: a refused turn can be empty, and the next user message
+            # simply follows this one.
+            return finish(REFUSAL_ANSWER, rounds)
+        messages.append({"role": "assistant", "content": content})
+
+        tool_uses = [block for block in content if block.type == "tool_use"]
+        if tool_uses:
+            results = []
+            for block in tool_uses:
+                output = execute_tool_call(block.name, block.input, tools)
+                failed = is_error_output(output)
+                records.append(ToolCallRecord(block.name, json.dumps(block.input), output))
+                trace.tool(name=block.name, input=block.input, output=output, is_error=failed)
+                result: dict[str, Any] = {
+                    "type": "tool_result",
+                    "tool_use_id": block.id,
+                    "content": output,
+                }
+                if failed:
+                    result["is_error"] = True
+                results.append(result)
+            messages.append({"role": "user", "content": results})
+            if not final_round:
+                continue
+
+        answer = _text(content)
+        if not answer:
+            answer = (
+                "I could not finish an answer "
+                f"(stop reason: {response.stop_reason}). Please try rephrasing."
             )
-            messages.append({"role": "tool", "tool_call_id": tool_call.id, "content": output})
+        return finish(answer, rounds)
 
 
 # ---------------------------------------------------------------- command line
@@ -238,11 +313,37 @@ def _print_result(result: AgentResult) -> None:
     print(result.answer)
 
 
+NO_CREDENTIALS = (
+    "No Claude API credentials. Run `ant auth login`, or set ANTHROPIC_API_KEY in .env. "
+    "API usage is billed to a Claude Console organization (Max plan API credits can be linked "
+    "to one on claude.ai under Settings, Billing)."
+)
+
+
+def _ask(history: list[dict[str, Any]]) -> AgentResult | None:
+    """run_agent with credential and billing problems turned into one readable line."""
+    import anthropic
+
+    try:
+        return run_agent(history)
+    except anthropic.AuthenticationError:
+        print(NO_CREDENTIALS, file=sys.stderr)
+    except anthropic.APIStatusError as exc:
+        print(f"Claude API error {exc.status_code}: {exc.message}", file=sys.stderr)
+    except TypeError as exc:
+        if "authentication method" not in str(exc):
+            raise
+        print(NO_CREDENTIALS, file=sys.stderr)
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     logging.basicConfig(level=logging.WARNING)
     if argv:
-        result = run_agent([{"role": "user", "content": " ".join(argv)}])
+        result = _ask([{"role": "user", "content": " ".join(argv)}])
+        if result is None:
+            return 1
         _print_result(result)
         return 0
 
@@ -255,7 +356,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if not question:
             return 0
-        result = run_agent([*history, {"role": "user", "content": question}])
+        result = _ask([*history, {"role": "user", "content": question}])
+        if result is None:
+            return 1
         history = result.messages
         _print_result(result)
 

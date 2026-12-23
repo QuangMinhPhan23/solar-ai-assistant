@@ -23,5 +23,6 @@ addopts = "-ra --strict-markers"
 markers = [
     "db: needs the Docker Postgres database",
     "data: needs the real CSV loaded into the database",
-    "llm: calls the real OpenAI API",
+    "llm: calls the real Claude API (costs API usage)",
+    "model: downloads (once) and runs the local embedding model",
 ]

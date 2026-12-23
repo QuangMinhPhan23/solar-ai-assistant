@@ -1,4 +1,7 @@
-"""Smoke questions through the real agent and OpenAI. Run on demand: pytest -m llm"""
+"""Smoke questions through the real agent and the Claude API. Run on demand: pytest -m llm
+
+Each question costs real API usage (Claude Opus 5.5 by default).
+"""
 
 from __future__ import annotations
 
@@ -8,17 +11,21 @@ import re
 import pytest
 
 from app.agent import run_agent
-from app.config import get_settings
 from app.tools.common import get_data_range
 
 pytestmark = pytest.mark.llm
 
 
 @pytest.fixture(scope="module", autouse=True)
-def needs_key_and_data():
-    key = get_settings().openai_api_key
-    if key is None or not key.get_secret_value():
-        pytest.skip("OPENAI_API_KEY not set")
+def needs_credentials_and_data():
+    import anthropic
+
+    from app.llm import get_claude_client
+
+    try:
+        get_claude_client().models.list(limit=1)  # free: checks the credential, sends no prompt
+    except (TypeError, anthropic.AuthenticationError) as exc:
+        pytest.skip(f"no Claude API credentials ({type(exc).__name__})")
     if get_data_range() is None:
         pytest.skip("real data not loaded")
 

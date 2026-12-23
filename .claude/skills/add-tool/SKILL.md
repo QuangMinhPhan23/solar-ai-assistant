@@ -1,6 +1,6 @@
 ---
 name: add-tool
-description: Scaffold a new agent tool with the standard input model, output model, run function and OpenAI definition, register it, and create its test file.
+description: Scaffold a new agent tool with the standard input model, output model, run function and Claude tool definition, register it, and create its test file.
 argument-hint: <tool_name in snake_case>
 ---
 

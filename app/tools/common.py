@@ -1,5 +1,5 @@
 """Shared pieces for every tool: input models, aggregation whitelist, time buckets, coverage,
-structured errors, and the ToolSpec that turns a tool into an OpenAI function definition.
+structured errors, and the ToolSpec that turns a tool into a Claude tool definition.
 
 Rules every tool follows:
 - A range covers start_date 00:00 up to but not including end_date + 1 day, so the last day is
@@ -275,12 +275,10 @@ class ToolSpec:
     input_model: type[BaseModel]
     run: Callable[[Any], BaseModel]
 
-    def openai_definition(self) -> dict[str, Any]:
+    def claude_definition(self) -> dict[str, Any]:
+        """The tool as the Messages API takes it: name, description and a JSON Schema."""
         return {
-            "type": "function",
-            "function": {
-                "name": self.name,
-                "description": self.description,
-                "parameters": self.input_model.model_json_schema(),
-            },
+            "name": self.name,
+            "description": self.description,
+            "input_schema": self.input_model.model_json_schema(),
         }

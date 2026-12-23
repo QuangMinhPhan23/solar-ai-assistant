@@ -1,8 +1,8 @@
 """Hybrid document search, exposed to the agent as the search_documents tool.
 
-The query is embedded, then the SQL function hybrid_search fuses a semantic ranking (cosine
-distance on pgvector) with a keyword ranking (Postgres full text, terms ORed) using Reciprocal
-Rank Fusion with k = 60.
+The query is embedded locally (app.retrieval.embeddings), then the SQL function hybrid_search
+fuses a semantic ranking (cosine distance on pgvector) with a keyword ranking (Postgres full
+text, terms ORed) using Reciprocal Rank Fusion with k = 60.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from app.database import fetch_all
-from app.llm import embed_texts
+from app.retrieval.embeddings import embed_query
 from app.tools.common import ToolError, ToolSpec, rnd
 
 SEARCH = """
@@ -45,11 +45,11 @@ def search(
     match_count: int = 5,
     rrf_k: int = 60,
     query_embedding: list[float] | None = None,
-    embed: Any = embed_texts,
+    embed: Any = embed_query,
 ) -> list[SearchResult]:
     """Top chunks for the query. Pass query_embedding to skip the embedding call."""
     if query_embedding is None:
-        query_embedding = embed([query])[0]
+        query_embedding = embed(query)
     rows = fetch_all(
         SEARCH,
         {

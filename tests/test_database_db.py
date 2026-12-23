@@ -13,7 +13,7 @@ from tests.conftest import MINI_CSV
 
 pytestmark = pytest.mark.db
 
-DIM = 1536
+DIM = 384  # db/schema.sql vector size
 
 
 def one_hot(*weights: tuple[int, float]) -> list[float]:
