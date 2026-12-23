@@ -6,6 +6,10 @@ pgvector>=0.3
 pydantic>=2.7
 pydantic-settings>=2.3
 langfuse>=2,<3
+mcp>=2.4,<3
+fastapi>=0.115
+uvicorn>=0.30
+markdown-it-py>=3
 
 # Development and tests (pandas is used only by tests, for independent reference values)
 ruff>=0.8

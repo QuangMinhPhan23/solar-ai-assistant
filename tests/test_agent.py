@@ -238,4 +238,5 @@ def test_system_prompt_states_reference_date_and_default_month():
     assert "2025-07-01 to 2025-07-31" in prompt
     assert "1,058.4 kWp" in prompt
     assert "night_generation_by_hour" in prompt
+    assert "rankings" in prompt and "left_out" in prompt
     assert "\u2013" not in prompt and "\u2014" not in prompt

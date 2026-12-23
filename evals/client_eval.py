@@ -311,6 +311,7 @@ POA_FALLBACK = [
     "panel plane",
     "tilted sensor",
     "panel-surface",
+    "panel surface",
     "sentinel",
     "99999",
     "fallback",

@@ -32,12 +32,15 @@ from app.tools.common import (
     POA_DAYLIGHT_MIN_W_M2,
     SENTINEL_MIN_W_M2,
     DateRangeInput,
+    Ranking,
     ToolError,
     ToolSpec,
     check_against_data,
+    get_data_range,
     no_rows_error,
     plan_buckets,
     range_params,
+    rank_periods,
     rnd,
 )
 
@@ -232,6 +235,14 @@ class DataQualityOutput(BaseModel):
     points_granularity: str
     incomplete_periods: int
     points_by_period: list[PointsRow]
+    missing_points_ranking: Ranking | None = Field(
+        default=None,
+        description=(
+            "Periods ranked by missing_points, worked out in code: `highest` lists the periods "
+            "with the most missing slots. Use it for which-period-is-worst questions instead of "
+            "sorting points_by_period yourself."
+        ),
+    )
 
 
 def run(params: DataQualityInput) -> DataQualityOutput | ToolError:
@@ -337,6 +348,15 @@ def run(params: DataQualityInput) -> DataQualityOutput | ToolError:
         points_granularity=granularity,
         incomplete_periods=sum(1 for r in points_rows if r.missing_points > 0),
         points_by_period=points_rows,
+        missing_points_ranking=rank_periods(
+            [
+                (bucket, float(row.missing_points), row.completeness_pct)
+                for bucket, row in zip(buckets, points_rows, strict=True)
+            ],
+            unit,
+            "missing_points",
+            get_data_range(),
+        ),
     )
 
 

@@ -11,14 +11,16 @@ from pydantic import BaseModel, Field
 
 from app.config import get_settings
 from app.tools.common import (
+    RANKINGS_DESCRIPTION,
     AggregatedRangeInput,
     Coverage,
+    Ranking,
     ToolError,
     ToolSpec,
     make_coverage,
     rnd,
 )
-from app.tools.energy import compute_energy, total_meter_delta
+from app.tools.energy import compute_energy, energy_rankings, total_meter_delta
 
 
 class SpecificYieldInput(AggregatedRangeInput):
@@ -46,6 +48,7 @@ class SpecificYieldOutput(BaseModel):
     meter_delta_kwh: float | None
     coverage: Coverage
     breakdown: list[SpecificYieldRow] | None = None
+    rankings: list[Ranking] | None = Field(default=None, description=RANKINGS_DESCRIPTION)
     method: str = (
         "specific_yield = energy_kwh / 1058.4 kWp, energy from 5-minute power; coverage below "
         "100% means an undercount; the meter-based yield is the cross-check."
@@ -63,7 +66,7 @@ def run(params: SpecificYieldInput) -> SpecificYieldOutput | ToolError:
 
     total = sum(r.energy_kwh for r in rows)
     meter = total_meter_delta(rows)
-    breakdown = None
+    breakdown = rankings = None
     if params.unit is not None:
         breakdown = [
             SpecificYieldRow(
@@ -77,6 +80,7 @@ def run(params: SpecificYieldInput) -> SpecificYieldOutput | ToolError:
             )
             for r in rows
         ]
+        rankings = energy_rankings(rows, params.unit, per_kwp=capacity_kwp)
     return SpecificYieldOutput(
         start_date=str(params.start_date),
         end_date=str(params.end_date),
@@ -91,6 +95,7 @@ def run(params: SpecificYieldInput) -> SpecificYieldOutput | ToolError:
             sum(r.bucket.intervals_expected for r in rows),
         ),
         breakdown=breakdown,
+        rankings=rankings,
     )
 
 

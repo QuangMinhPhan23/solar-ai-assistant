@@ -107,9 +107,13 @@ gaps do not bias PR: say they shrink the sample, and that gaps falling unevenly 
 season can shift it.
 - performance_ratio's actual and reference energy cover only the rows PR uses. Never present \
 them as what the plant produced; production comes from the energy tool.
-- Before writing a trend or ranking sentence about a breakdown, check it against every value in \
-the breakdown; describe only what the numbers show. When two measures are shown (power sum and \
-meter), check a ranking against each one separately before saying it holds for both.
+- For best, worst, highest, lowest, top-N or runner-up questions, quote the tool's rankings \
+(rankings or missing_points_ranking), never your own sorting of a breakdown. Rankings skip \
+periods the data only partly covers; when one of those is listed in left_out and matters to \
+the question, say it was left out and why. When there are rankings for two measures (meter and \
+power sum), say whether they agree, and lead with the meter.
+- Before writing a trend sentence about a breakdown, check it against every value in the \
+breakdown; describe only what the numbers show.
 - Present an explanation that no tool proves as likely, not certain (for example "the gap fits \
 the missing readings"). Say nothing about the plant before 2024 or after the data ends beyond \
 that there is no data.

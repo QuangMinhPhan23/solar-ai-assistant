@@ -87,3 +87,42 @@ def test_data_quality_january_2024(frame):
     nulls = {n.column: n.null_count for n in out.nulls}
     assert nulls["active_power"] == int(frame.Active_Power.isna().sum())
     assert out.duplicate_timestamps.count == 0
+
+
+def test_rankings_leave_out_the_partial_last_month():
+    if get_data_range() is None or get_data_range().row_count < 160_000:
+        pytest.skip("real data not loaded")
+    out = energy.run(
+        energy.EnergyInput(start_date="2025-01-01", end_date="2025-08-31", aggregation="monthly")
+    )
+    by_meter, by_power = out.rankings
+    assert by_meter.measure == "meter_delta_kwh" and by_power.measure == "energy_kwh"
+    assert by_meter.left_out == ["2025-08"]
+    assert by_meter.highest[0].period == "2025-01"
+    assert by_meter.lowest[0].period == "2025-04"
+    assert by_power.lowest[0].period == "2025-05"
+    pr = performance_ratio.run(
+        performance_ratio.PerformanceRatioInput(
+            start_date="2024-01-01", end_date="2024-12-31", aggregation="monthly"
+        )
+    )
+    assert [p.period for p in pr.rankings[0].highest[:2]] == ["2024-03", "2024-02"]
+    assert pr.rankings[0].lowest[0].period == "2024-09"
+
+
+def test_meter_ranking_skips_days_whose_meter_change_spans_a_gap():
+    # 22 Feb 2024 has no readings, so the meter change logged on 23 Feb covers two days.
+    if get_data_range() is None or get_data_range().row_count < 160_000:
+        pytest.skip("real data not loaded")
+    out = energy.run(
+        energy.EnergyInput(start_date="2024-01-01", end_date="2024-12-31", aggregation="daily")
+    )
+    by_meter = out.rankings[0]
+    assert by_meter.measure == "meter_delta_kwh"
+    assert "2024-02-23" in by_meter.left_out
+    assert by_meter.highest[0].period == "2024-02-01"
+    row = next(r for r in out.breakdown if r.period == "2024-02-23")
+    assert row.meter_spans_earlier_gap is True
+    assert (
+        next(r for r in out.breakdown if r.period == "2024-02-01").meter_spans_earlier_gap is False
+    )

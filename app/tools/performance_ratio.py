@@ -24,15 +24,19 @@ from app.database import fetch_all
 from app.tools.common import (
     IRRADIANCE_MAX_W_M2,
     POA_DAYLIGHT_MIN_W_M2,
+    RANKINGS_DESCRIPTION,
     AggregatedRangeInput,
     Coverage,
+    Ranking,
     ToolError,
     ToolSpec,
     check_against_data,
+    get_data_range,
     make_coverage,
     no_rows_error,
     plan_buckets,
     range_params,
+    rank_periods,
     rnd,
 )
 
@@ -91,10 +95,16 @@ class PerformanceRatioOutput(BaseModel):
     intervals_used: int = Field(description="Daylight 5-minute rows that passed the PR filter.")
     coverage: Coverage
     breakdown: list[PerformanceRatioRow] | None = None
+    rankings: list[Ranking] | None = Field(default=None, description=RANKINGS_DESCRIPTION)
     method: str = (
         "PR = SUM(P_AC*dt) / SUM(1058.4 kW * POA/1000 * dt * (1 - 0.004*(T_module - 25))) * 100 "
         "on rows with power >= 0, 10 <= POA <= 1500 W/m2 and module temperature present."
     )
+
+
+def rankings_or_none(items: list, unit: str | None) -> list[Ranking] | None:
+    ranking = rank_periods(items, unit, "pr_pct", get_data_range())
+    return None if ranking is None else [ranking]
 
 
 def run(params: PerformanceRatioInput) -> PerformanceRatioOutput | ToolError:
@@ -129,6 +139,7 @@ def run(params: PerformanceRatioInput) -> PerformanceRatioOutput | ToolError:
     actual_total = reference_total = 0.0
     used_total = with_power_total = expected_total = 0
     breakdown = []
+    rank_items = []
     for bucket in buckets:
         row = rows.get(bucket.key)
         actual = float(row["actual_kwh"]) if row else 0.0
@@ -140,12 +151,14 @@ def run(params: PerformanceRatioInput) -> PerformanceRatioOutput | ToolError:
         used_total += used
         with_power_total += with_power
         expected_total += bucket.intervals_expected
+        coverage_pct = make_coverage(with_power, bucket.intervals_expected).coverage_pct
+        rank_items.append((bucket, rnd(pr(actual, reference)), coverage_pct))
         breakdown.append(
             PerformanceRatioRow(
                 period=bucket.label,
                 pr_pct=rnd(pr(actual, reference)),
                 intervals_used=used,
-                coverage_pct=make_coverage(with_power, bucket.intervals_expected).coverage_pct,
+                coverage_pct=coverage_pct,
             )
         )
 
@@ -162,6 +175,7 @@ def run(params: PerformanceRatioInput) -> PerformanceRatioOutput | ToolError:
         intervals_used=used_total,
         coverage=make_coverage(with_power_total, expected_total),
         breakdown=breakdown if params.unit is not None else None,
+        rankings=rankings_or_none(rank_items, params.unit),
     )
 
 

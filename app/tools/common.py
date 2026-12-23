@@ -200,6 +200,89 @@ def plan_buckets(
     return buckets
 
 
+# ---------------------------------------------------------------- rankings
+
+RANK_SIZE = 5
+
+
+class RankedPeriod(BaseModel):
+    rank: int = Field(description="1 is the highest in `highest` and the lowest in `lowest`.")
+    period: str
+    value: float
+    coverage_pct: float = Field(description="Share of the period's 5-minute slots with power.")
+
+
+class Ranking(BaseModel):
+    measure: str = Field(description="The breakdown field that was ranked.")
+    highest: list[RankedPeriod] = Field(description="Up to 5 periods, highest value first.")
+    lowest: list[RankedPeriod] = Field(description="Up to 5 periods, lowest value first.")
+    ranked_periods: int = Field(description="How many periods took part in the ranking.")
+    left_out: list[str] = Field(
+        description=(
+            "Periods not ranked: the data starts or ends inside them, the requested range cuts "
+            "them, they have no value, or (meter rankings) their meter change also covers an "
+            "earlier gap. Say so when one would change the answer."
+        )
+    )
+
+
+def is_whole_period(bucket: Bucket, unit: str, data: DataRange) -> bool:
+    """True when the bucket is a full calendar period and the data spans all of it."""
+    if bucket.key is None:
+        return False
+    period_end = next_bucket(bucket.key, unit)
+    return (
+        bucket.start == bucket.key
+        and bucket.end_exclusive == period_end
+        and data.first_ts <= bucket.key
+        and data.last_ts >= period_end - INTERVAL
+    )
+
+
+def rank_periods(
+    items: list[tuple[Bucket, float | None, float]],
+    unit: str | None,
+    measure: str,
+    data: DataRange | None,
+    size: int = RANK_SIZE,
+) -> Ranking | None:
+    """Top and bottom periods by value, from (bucket, value, coverage_pct) items.
+
+    Only whole periods with a value are ranked; the rest are listed in left_out. Equal values
+    keep time order. None when there is no breakdown or fewer than two periods to rank.
+    """
+    if unit is None or data is None:
+        return None
+    ranked, left_out = [], []
+    for bucket, value, coverage in items:
+        if value is None or not is_whole_period(bucket, unit, data):
+            left_out.append(bucket.label)
+        else:
+            ranked.append((bucket.label, value, coverage))
+    if len(ranked) < 2:
+        return None
+
+    def take(order: list[tuple[str, float, float]]) -> list[RankedPeriod]:
+        return [
+            RankedPeriod(rank=i, period=label, value=value, coverage_pct=coverage)
+            for i, (label, value, coverage) in enumerate(order[:size], start=1)
+        ]
+
+    return Ranking(
+        measure=measure,
+        highest=take(sorted(ranked, key=lambda r: -r[1])),
+        lowest=take(sorted(ranked, key=lambda r: r[1])),
+        ranked_periods=len(ranked),
+        left_out=left_out,
+    )
+
+
+RANKINGS_DESCRIPTION = (
+    "Highest and lowest periods of the breakdown, worked out in code. Use these for best, "
+    "worst, top-N, runner-up and lowest questions instead of sorting the breakdown yourself."
+)
+
+
 UNIT_ADJECTIVES = {"hour": "An hourly", "day": "A daily", "month": "A monthly", "year": "A yearly"}
 
 
