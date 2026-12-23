@@ -34,3 +34,20 @@ def test_postgres_image_and_healthcheck():
 def test_schema_sql_names_no_schema():
     schema = (ROOT / "db" / "schema.sql").read_text(encoding="utf-8").lower()
     assert "public." not in schema
+
+
+def test_published_ports_bind_to_localhost_only():
+    # "5432:5432" listens on every interface, so anyone on the same Wi-Fi could connect.
+    for name, service in load_compose()["services"].items():
+        for port in service.get("ports", []):
+            assert str(port).startswith("127.0.0.1:"), f"{name} publishes {port} beyond localhost"
+
+
+def test_langfuse_secrets_have_no_default():
+    env = load_compose()["services"]["langfuse"]["environment"]
+    for key in ("NEXTAUTH_SECRET", "SALT"):
+        value = env[key]
+        assert ":?" in value, f"{key} must fail when unset, not fall back to a default: {value}"
+        assert "change-me" not in value
+    example = (ROOT / ".env.example").read_text(encoding="utf-8")
+    assert "change-me" not in example

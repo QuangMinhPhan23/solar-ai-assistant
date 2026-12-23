@@ -21,7 +21,7 @@ After editing `db/init.sql` or `db/schema.sql`: `docker compose down -v && docke
 
 ## Check and test
 
-- `python scripts/check.py` is the one gate: dash check, ruff check, ruff format --check, unit tests.
+- `python scripts/check.py` is the one gate: dash check, secret check (no keys or tokens in any committable file), ruff check, ruff format --check, unit tests.
   The Stop hook, the git pre-commit hook and CI all call it. Never bypass it.
 - `pytest -m db` needs Docker Postgres (uses a throwaway schema). `pytest -m data` needs the real CSV
   loaded. `pytest -m model` runs the local embedding model. `pytest -m llm` calls the Claude API

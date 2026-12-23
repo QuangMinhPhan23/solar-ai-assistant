@@ -2,15 +2,17 @@
 
 Runs, in order, and exits non-zero on the first failure:
   1. the dash check: no en dash (U+2013) or em dash (U+2014) in any tracked text file
-  2. ruff check (rule S608 flags SQL built by string formatting)
-  3. ruff format --check
-  4. pytest -m "not db and not llm and not data and not model"
+  2. the secret check: no API key, token or private key in any file git would commit
+  3. ruff check (rule S608 flags SQL built by string formatting)
+  4. ruff format --check
+  5. pytest -m "not db and not llm and not data and not model"
 
 Usage: python scripts/check.py [--no-tests]
 """
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -34,21 +36,26 @@ def find_dashes_in_text(text: str) -> list[tuple[int, int, str]]:
     return hits
 
 
-def find_dashes_in_file(path: Path) -> list[tuple[int, int, str]]:
-    """Dash hits in one file. Binary files (not UTF-8, or containing NUL) are skipped."""
+def _read_text(path: Path) -> str | None:
+    """A file's text, or None for skipped suffixes and binary files (not UTF-8, or with NUL)."""
     if path.suffix.lower() in SKIP_SUFFIXES:
-        return []
+        return None
     try:
         raw = path.read_bytes()
     except OSError:
-        return []
+        return None
     if b"\x00" in raw:
-        return []
+        return None
     try:
-        text = raw.decode("utf-8")
+        return raw.decode("utf-8")
     except UnicodeDecodeError:
-        return []
-    return find_dashes_in_text(text)
+        return None
+
+
+def find_dashes_in_file(path: Path) -> list[tuple[int, int, str]]:
+    """Dash hits in one file. Binary files (not UTF-8, or containing NUL) are skipped."""
+    text = _read_text(path)
+    return [] if text is None else find_dashes_in_text(text)
 
 
 def project_text_files() -> list[Path]:
@@ -73,6 +80,41 @@ def dash_check(paths: list[Path]) -> list[str]:
     return messages
 
 
+# Each pattern needs real key material after the prefix, so placeholders like "sk-ant-..." pass.
+SECRET_PATTERNS = {
+    "Anthropic API key": re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}"),
+    "Langfuse secret key": re.compile(r"sk-lf-[A-Za-z0-9-]{20,}"),
+    "OpenAI API key": re.compile(r"sk-(?:proj-|svcacct-)?[A-Za-z0-9_]{20,}"),
+    "GitHub token": re.compile(r"(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})"),
+    "AWS access key": re.compile(r"AKIA[0-9A-Z]{16}"),
+    "private key": re.compile(r"-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----"),
+}
+
+
+def find_secrets_in_text(text: str) -> list[tuple[int, str]]:
+    """Return (line, kind) for every secret-looking string; never the secret itself."""
+    hits = []
+    for line_no, line in enumerate(text.splitlines(), start=1):
+        for kind, pattern in SECRET_PATTERNS.items():
+            if pattern.search(line):
+                hits.append((line_no, kind))
+                break
+    return hits
+
+
+def secret_check(paths: list[Path]) -> list[str]:
+    """One message per secret found. Messages name the file, line and kind, not the value."""
+    messages = []
+    for path in paths:
+        text = _read_text(path)
+        if text is None:
+            continue
+        for line_no, kind in find_secrets_in_text(text):
+            rel = path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
+            messages.append(f"{rel}:{line_no}: looks like a {kind}; move it to .env")
+    return messages
+
+
 def _tool(name: str) -> list[str]:
     """Run a tool from the interpreter that runs this script, so the venv is used."""
     return [sys.executable, "-m", name]
@@ -81,21 +123,29 @@ def _tool(name: str) -> list[str]:
 def main(argv: list[str]) -> int:
     run_tests = "--no-tests" not in argv
 
-    print("check 1/4: dash check")
-    problems = dash_check(project_text_files())
+    files = project_text_files()
+    print("check 1/5: dash check")
+    problems = dash_check(files)
     if problems:
         print("\n".join(problems))
         print(f"FAILED: {len(problems)} forbidden dash(es)")
         return 1
 
+    print("check 2/5: secret check")
+    problems = secret_check(files)
+    if problems:
+        print("\n".join(problems))
+        print(f"FAILED: {len(problems)} possible secret(s)")
+        return 1
+
     steps = [
-        ("check 2/4: ruff check", [*_tool("ruff"), "check", "."]),
-        ("check 3/4: ruff format --check", [*_tool("ruff"), "format", "--check", "."]),
+        ("check 3/5: ruff check", [*_tool("ruff"), "check", "."]),
+        ("check 4/5: ruff format --check", [*_tool("ruff"), "format", "--check", "."]),
     ]
     if run_tests:
         steps.append(
             (
-                "check 4/4: unit tests",
+                "check 5/5: unit tests",
                 [*_tool("pytest"), "-q", "-m", "not db and not llm and not data and not model"],
             )
         )
