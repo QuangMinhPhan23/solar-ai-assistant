@@ -13,3 +13,6 @@ data/*
 
 # Eval run output (model answers, regenerated each run)
 evals/results/
+
+# Client spec material: stays on this machine, never committed
+reference/
