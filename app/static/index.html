@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Solar AI Assistant</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="sun" aria-hidden="true"></span>
+      <div>
+        <h1>Solar AI Assistant</h1>
+        <p class="sub">Desert Gardens, Yulara NT &middot; 1,058.4 kW &middot; data from 1 Jan 2024 to 23 Aug 2025</p>
+      </div>
+    </div>
+    <button id="new-chat" type="button" class="ghost">New chat</button>
+  </header>
+
+  <main id="chat" aria-live="polite">
+    <section id="welcome">
+      <p>Ask about energy, performance, data quality or the plant itself. Every figure comes from the plant's 5-minute readings, with how complete the data was.</p>
+      <div class="examples">
+        <button type="button">How much energy did the plant make in 2024, month by month?</button>
+        <button type="button">What was the best production day in 2024?</button>
+        <button type="button">What was the performance ratio last quarter?</button>
+        <button type="button">Which months have the most missing readings?</button>
+      </div>
+    </section>
+  </main>
+
+  <form id="ask">
+    <label for="question" class="visually-hidden">Your question</label>
+    <textarea id="question" rows="1" maxlength="1000" placeholder="Ask a question about the plant" autocomplete="off"></textarea>
+    <button id="send" type="submit">Ask</button>
+  </form>
+  <p class="foot">Data: <a href="https://dkasolarcentre.com.au/" rel="noopener">DKA Solar Centre</a>. Answers are written by Claude from the tools' results.</p>
+</body>
+</html>

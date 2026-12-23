@@ -44,6 +44,12 @@ class Settings(BaseSettings):
     scope_start: date = date(2024, 1, 1)
     scope_end: date = date(2025, 8, 31)
 
+    # Web demo (app/web.py). With a password set, every page and API call asks for it.
+    demo_password: SecretStr | None = None
+    demo_daily_question_limit: int = 200  # questions per day across all visitors
+    demo_session_turn_limit: int = 20  # questions per chat before it must be restarted
+    demo_max_question_chars: int = 1000
+
     # Langfuse tracing: off unless both keys are set
     langfuse_public_key: str | None = None
     langfuse_secret_key: SecretStr | None = None

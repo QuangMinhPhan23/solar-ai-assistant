@@ -9,7 +9,7 @@ Embeddings are local (fastembed, `BAAI/bge-small-en-v1.5`, 384 dimensions): no O
 
 ```sh
 docker compose up -d                    # postgres (pgvector) on 5432, Langfuse on 3000
-source .venv/bin/activate               # Python 3.13; deps: pip install -r requirements.txt
+source .venv/bin/activate               # Python 3.13; deps: pip install -r requirements-dev.txt
 cp .env.example .env                    # optional: ANTHROPIC_API_KEY, Langfuse keys
 ant auth login                          # or set ANTHROPIC_API_KEY; billed to a Console org
 python -m app.load_data --csv data/5-Site_DG-PV1-DB-DG-M1A.csv   # scope 2024-01-01..2025-08-31; --all for 2016 on

@@ -1,4 +1,4 @@
-# Application
+# Application (what the deployed server installs)
 anthropic>=2.25
 fastembed>=0.10
 psycopg[binary,pool]>=3.2
@@ -10,9 +10,3 @@ mcp>=2.4,<3
 fastapi>=0.115
 uvicorn>=0.30
 markdown-it-py>=3
-
-# Development and tests (pandas is used only by tests, for independent reference values)
-ruff>=0.8
-pytest>=8
-pyyaml>=6
-pandas>=2.2

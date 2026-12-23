@@ -1,0 +1,7 @@
+# Development and tests (pandas is used only by tests, for independent reference values)
+-r requirements.txt
+ruff>=0.8
+pytest>=8
+pyyaml>=6
+pandas>=2.2
+httpx>=0.27

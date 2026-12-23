@@ -1,0 +1,109 @@
+"""The web demo: password, limits, safe rendering and chat history. The agent is faked."""
+
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+
+from app.agent import AgentResult, ToolCallRecord
+from app.config import Settings
+from app.web import create_app
+
+
+class FakeAgent:
+    def __init__(self, answer="**89,490 kWh** in January 2024.", fail=False):
+        self.answer = answer
+        self.fail = fail
+        self.histories = []
+
+    def __call__(self, history):
+        self.histories.append(history)
+        if self.fail:
+            raise RuntimeError("secret internal detail")
+        reply = {"role": "assistant", "content": [{"type": "text", "text": self.answer}]}
+        calls = [ToolCallRecord("energy", "{}", "{}"), ToolCallRecord("energy", "{}", "{}")]
+        return AgentResult(answer=self.answer, messages=[*history, reply], tool_calls=calls)
+
+
+def make(agent=None, **overrides):
+    settings = Settings(_env_file=None, **overrides)
+    agent = agent or FakeAgent()
+    return TestClient(create_app(settings, answer=agent)), agent
+
+
+def ask(client, question, session_id=None, auth=None):
+    return client.post(
+        "/api/chat", json={"question": question, "session_id": session_id}, auth=auth
+    )
+
+
+def test_answer_is_rendered_and_tools_listed_once():
+    client, _ = make()
+    response = ask(client, "January energy?")
+    assert response.status_code == 200
+    body = response.json()
+    assert "<strong>89,490 kWh</strong>" in body["answer_html"]
+    assert body["tools_used"] == ["energy"]
+    assert body["session_id"]
+
+
+def test_raw_html_in_an_answer_is_shown_as_text():
+    client, _ = make(FakeAgent(answer="<script>alert(1)</script>\n\n| a |\n|---|\n| 1 |"))
+    html = ask(client, "hi").json()["answer_html"]
+    assert "<script>" not in html
+    assert "&lt;script&gt;" in html
+    assert "<table>" in html
+
+
+def test_history_carries_over_within_a_chat_only():
+    client, agent = make()
+    first = ask(client, "January energy?").json()
+    ask(client, "And February?", session_id=first["session_id"])
+    assert len(agent.histories[1]) == 3  # question, answer, follow-up
+    assert agent.histories[1][-1] == {"role": "user", "content": "And February?"}
+    ask(client, "Fresh start", session_id="unknown-id")
+    assert len(agent.histories[2]) == 1
+
+
+def test_password_is_required_when_set():
+    client, _ = make(demo_password=SecretStr("sunny"))
+    assert client.get("/").status_code == 401
+    assert ask(client, "hi").status_code == 401
+    assert ask(client, "hi", auth=("x", "wrong")).status_code == 401
+    assert ask(client, "hi", auth=("anyone", "sunny")).status_code == 200
+    assert client.get("/", auth=("anyone", "sunny")).status_code == 200
+    assert client.get("/healthz").status_code == 200
+
+
+def test_daily_limit_and_chat_limit():
+    client, _ = make(demo_daily_question_limit=2)
+    assert ask(client, "one").status_code == 200
+    assert ask(client, "two").status_code == 200
+    third = ask(client, "three")
+    assert third.status_code == 429 and "limit" in third.json()["detail"]
+
+    client, _ = make(demo_session_turn_limit=1)
+    session_id = ask(client, "one").json()["session_id"]
+    full = ask(client, "two", session_id=session_id)
+    assert full.status_code == 429 and "new chat" in full.json()["detail"]
+
+
+def test_bad_questions_are_refused_before_the_agent_runs():
+    client, agent = make(demo_max_question_chars=10)
+    assert ask(client, "   ").status_code == 400
+    assert ask(client, "x" * 11).status_code == 400
+    assert agent.histories == []
+
+
+def test_agent_failure_does_not_leak_details():
+    client, _ = make(FakeAgent(fail=True))
+    response = ask(client, "hi")
+    assert response.status_code == 503
+    assert "secret" not in response.text
+
+
+def test_security_headers_and_no_api_docs():
+    client, _ = make()
+    response = client.get("/")
+    assert "default-src 'self'" in response.headers["content-security-policy"]
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert client.get("/docs").status_code == 404
+    assert client.get("/static/app.js").status_code == 200

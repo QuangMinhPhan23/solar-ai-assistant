@@ -36,7 +36,7 @@ git clone git@github.com:QuangMinhPhan23/solar-ai-assistant.git
 cd solar-ai-assistant
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 cp .env.example .env
 ```
 
@@ -52,6 +52,25 @@ python -m app.agent "What was the PR in January 2024?"
 ```
 
 Run `python -m app.agent` with no question to start a chat.
+
+## Web page
+
+```sh
+uvicorn app.web:app --port 8000
+```
+
+Then open http://127.0.0.1:8000. To put it online, set `DEMO_PASSWORD` so visitors need a password. `DEMO_DAILY_QUESTION_LIMIT` (default 200) caps how many questions it answers a day. The `Dockerfile` builds the same server for hosting.
+
+## Use the tools from other AI apps (MCP)
+
+The six tools also run as an MCP server, so Claude Desktop, Claude Code or any MCP client can use them directly:
+
+```sh
+python -m app.mcp_server            # for desktop apps
+python -m app.mcp_server --http     # over HTTP, on port 8001
+```
+
+For Claude Code: `claude mcp add solar -- /path/to/.venv/bin/python -m app.mcp_server` (run from the project folder).
 
 ## Tests
 
