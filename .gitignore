@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.env
+data/*
+!data/.gitkeep
+.claude/settings.local.json
+.claude/hooks/hook_log.jsonl
+.DS_Store

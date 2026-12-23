@@ -1,0 +1,27 @@
+[project]
+name = "solar-ai-assistant"
+version = "0.1.0"
+description = "Solar Operations AI Assistant for the DKASC Desert Gardens PV system"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["reference", "notebooks", ".claude/hooks"]
+
+[tool.ruff.lint]
+# S608 flags SQL built by string formatting: every SQL value must be a query parameter.
+select = ["E", "F", "W", "I", "B", "UP", "S608", "RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S608"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "db: needs the Docker Postgres database",
+    "data: needs the real CSV loaded into the database",
+    "llm: calls the real OpenAI API",
+]

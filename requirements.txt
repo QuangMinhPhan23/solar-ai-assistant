@@ -1,0 +1,13 @@
+# Application
+openai>=1.60
+psycopg[binary,pool]>=3.2
+pgvector>=0.3
+pydantic>=2.7
+pydantic-settings>=2.3
+langfuse>=2,<3
+
+# Development and tests (pandas is used only by tests, for independent reference values)
+ruff>=0.8
+pytest>=8
+pyyaml>=6
+pandas>=2.2

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Enabled with: git config core.hooksPath .githooks
+cd "$(git rev-parse --show-toplevel)" || exit 1
+if [ -x .venv/bin/python ]; then PY=.venv/bin/python; else PY=python3; fi
+exec "$PY" scripts/check.py

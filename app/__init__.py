@@ -1,0 +1,1 @@
+"""Solar Operations AI Assistant."""
