@@ -200,11 +200,16 @@ def plan_buckets(
     return buckets
 
 
+UNIT_ADJECTIVES = {"hour": "An hourly", "day": "A daily", "month": "A monthly", "year": "A yearly"}
+
+
 def too_many_rows(n: int, unit: str) -> ToolError:
+    """unit is a date_trunc unit: hour, day, month or year."""
     return ToolError(
         error="breakdown_too_large",
         message=(
-            f"A {unit}ly breakdown of this range has {n} rows; the limit is {MAX_BREAKDOWN_ROWS}."
+            f"{UNIT_ADJECTIVES[unit]} breakdown of this range has {n} rows; "
+            f"the limit is {MAX_BREAKDOWN_ROWS}."
         ),
         hint="Use a narrower date range or a coarser aggregation (daily, monthly or yearly).",
     )

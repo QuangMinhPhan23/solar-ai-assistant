@@ -12,7 +12,9 @@ code: numbers that must appear in the answer, tool calls with the right dates, a
 every answer must also be free of en and em dashes. --repeat N runs each case N times, to see
 how much answers vary between runs.
 A run calls the Claude API about 30 times and costs real usage; the cost is printed at the end.
-Results go to evals/results/spec-<time>.json and .md.
+Each answer is then read by an LLM judge (evals/judge.py) next to the full tool outputs, which
+flags claims the data does not support; --no-judge skips it. Results go to
+evals/results/spec-<time>.json and .md, with latency percentiles and cost.
 """
 
 from __future__ import annotations
@@ -411,27 +413,40 @@ class CaseResult:
     id: str
     category: str
     question: str
-    passed: bool
+    passed: bool  # every code check passed
     checks: list[dict[str, Any]]
     answer: str
-    tool_calls: list[dict[str, Any]]
-    usage: dict[str, int]
-    seconds: float
+    tool_calls: list[dict[str, Any]]  # name, arguments and the full output of each call
+    usage: dict[str, int]  # agent tokens, judge excluded
+    seconds: float  # agent time, judge excluded
     error: str | None = None
+    judge: dict[str, Any] | None = None  # the Verdict, when the judge ran
+    judge_usage: dict[str, int] = field(default_factory=dict)
+    judge_error: str | None = None
+
+    @property
+    def judged_ok(self) -> bool | None:
+        """All four judge grades true; None when there is no verdict."""
+        if self.judge is None:
+            return None
+        keys = ("grounded", "answers_question", "states_period", "clear")
+        return all(self.judge[k] for k in keys)
 
 
-def run_case(case: Case) -> CaseResult:
+def run_case(case: Case, judge_model: str | None = None) -> CaseResult:
+    """Ask the case's questions through the real agent, grade by code, then by the judge."""
     from app.agent import run_agent
 
     started = time.monotonic()
     usage: dict[str, int] = {}
     history: list[dict[str, Any]] = []
+    turns: list[tuple[str, str]] = []  # earlier (question, answer) pairs, for the judge
     try:
         for question in [*case.before, case.question]:
             result = run_agent([*history, {"role": "user", "content": question}])
             history = result.messages
-            for name, value in result.usage.items():
-                usage[name] = usage.get(name, 0) + value
+            turns.append((question, result.answer))
+            _add(usage, result.usage)
     except Exception as exc:
         return CaseResult(
             case.id,
@@ -445,12 +460,16 @@ def run_case(case: Case) -> CaseResult:
             time.monotonic() - started,
             f"{type(exc).__name__}: {exc}",
         )
-    calls = [{"name": c.name, "arguments": json.loads(c.arguments)} for c in result.tool_calls]
+    seconds = time.monotonic() - started
+    calls = [
+        {"name": c.name, "arguments": json.loads(c.arguments), "output": c.output}
+        for c in result.tool_calls
+    ]
     checks = []
     for check in [*case.checks, *GLOBAL_CHECKS]:
         ok, note = check.check(result.answer, calls)
         checks.append({"passed": ok, "note": note})
-    return CaseResult(
+    out = CaseResult(
         case.id,
         case.category,
         case.question,
@@ -459,8 +478,24 @@ def run_case(case: Case) -> CaseResult:
         result.answer,
         calls,
         usage,
-        time.monotonic() - started,
+        seconds,
     )
+    if judge_model:
+        from evals.judge import judge
+
+        try:
+            verdict, out.judge_usage, out.judge_error = judge(
+                case.question, result.answer, calls, turns[:-1], model=judge_model
+            )
+            out.judge = verdict.model_dump() if verdict else None
+        except Exception as exc:
+            out.judge_error = f"{type(exc).__name__}: {exc}"
+    return out
+
+
+def _add(total: dict[str, int], usage: dict[str, int]) -> None:
+    for name, value in usage.items():
+        total[name] = total.get(name, 0) + value
 
 
 def cost_usd(usage: dict[str, int], model: str) -> float | None:
@@ -476,79 +511,129 @@ def cost_usd(usage: dict[str, int], model: str) -> float | None:
     ) / 1_000_000
 
 
-def markdown_report(results: list[CaseResult], model: str, total_cost: float | None) -> str:
+def percentile(values: list[float], q: float) -> float:
+    ordered = sorted(values)
+    if not ordered:
+        return 0.0
+    index = min(len(ordered) - 1, round(q * (len(ordered) - 1)))
+    return ordered[index]
+
+
+def _judge_note(r: CaseResult) -> str:
+    if r.judge is None:
+        return r.judge_error or ""
+    bad = [k for k in ("grounded", "answers_question", "states_period", "clear") if not r.judge[k]]
+    claims = "; ".join(r.judge["unsupported_claims"])
+    return ", ".join(bad) + (f" ({claims})" if claims else "")
+
+
+def summary(results: list[CaseResult], agent_cost: float | None, judge_cost: float | None) -> str:
     passed = sum(r.passed for r in results)
+    judged = [r for r in results if r.judged_ok is not None]
+    seconds = [r.seconds for r in results]
+    text = f"Code checks passed {passed} of {len(results)}."
+    if judged:
+        text += f" Judge: {sum(r.judged_ok for r in judged)} of {len(judged)} fully ok"
+        text += f", {sum(r.judge['grounded'] for r in judged)} grounded."
+    text += f" Latency p50 {percentile(seconds, 0.5):.1f} s, p95 {percentile(seconds, 0.95):.1f} s."
+    if agent_cost is not None:
+        text += f" Agent cost about ${agent_cost:.2f}"
+        text += f" (${agent_cost / len(results):.3f} per case)" if results else ""
+        text += f", judge about ${judge_cost:.2f}." if judge_cost is not None else "."
+    return text
+
+
+def markdown_report(results: list[CaseResult], title: str, model: str, summary_line: str) -> str:
     lines = [
-        f"# Spec eval, {datetime.now():%Y-%m-%d %H:%M}",
+        f"# {title}, {datetime.now():%Y-%m-%d %H:%M}",
         "",
-        f"Model {model}. Passed {passed} of {len(results)}."
-        + (f" Cost about ${total_cost:.2f}." if total_cost is not None else ""),
+        f"Model {model}. {summary_line}",
         "",
-        "| Case | Category | Result | Failed checks |",
-        "|---|---|---|---|",
+        "| Case | Category | Code | Judge | Failed checks | Judge notes |",
+        "|---|---|---|---|---|---|",
     ]
     for r in results:
         failed = "; ".join(c["note"] for c in r.checks if not c["passed"]) or (r.error or "")
-        lines.append(f"| {r.id} | {r.category} | {'pass' if r.passed else 'FAIL'} | {failed} |")
+        judged = {None: "", True: "ok", False: "FLAG"}[r.judged_ok]
+        code = "pass" if r.passed else "FAIL"
+        lines.append(f"| {r.id} | {r.category} | {code} | {judged} | {failed} | {_judge_note(r)} |")
     lines.append("")
     for r in results:
         lines += [f"## {r.id}: {r.question}", ""]
         lines += [f"- tool `{c['name']}` {json.dumps(c['arguments'])}" for c in r.tool_calls]
         lines += ["", r.answer or f"(error: {r.error})", ""]
+        if r.judge:
+            lines += [f"Judge: {r.judge['notes']}", ""]
     return "\n".join(lines)
 
 
-def main(argv: list[str] | None = None) -> int:
-    from app.config import get_settings
+def run_suite(cases: list[Case], name: str, title: str, argv: list[str] | None = None) -> int:
+    """Shared command line for every eval suite: --only, --workers, --repeat, --no-judge.
 
-    parser = argparse.ArgumentParser(description="Spec question types through the real agent")
+    Writes evals/results/<name>-<time>.json and .md and prints one line per case.
+    """
+    from app.config import get_settings
+    from evals.judge import JUDGE_MODEL
+
+    parser = argparse.ArgumentParser(description=f"{title} through the real agent")
     parser.add_argument("--only", help="comma-separated case ids, for example E1,D3")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--repeat", type=int, default=1, help="runs per case")
+    parser.add_argument("--no-judge", action="store_true", help="code checks only")
+    parser.add_argument("--judge-model", default=JUDGE_MODEL)
     args = parser.parse_args(argv)
 
-    cases = build_cases()
     if args.only:
         wanted = {c.strip().upper() for c in args.only.split(",")}
-        cases = [c for c in cases if c.id in wanted]
+        cases = [c for c in cases if c.id.upper() in wanted]
     model = get_settings().chat_model
+    judge_model = None if args.no_judge else args.judge_model
 
     jobs = [case for case in cases for _ in range(args.repeat)]
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        results = list(pool.map(run_case, jobs))
+        results = list(pool.map(lambda case: run_case(case, judge_model), jobs))
     if args.repeat > 1:
         for i, r in enumerate(results):
             r.id = f"{r.id}#{i % args.repeat + 1}"
 
-    total: dict[str, int] = {}
+    agent_usage: dict[str, int] = {}
+    judge_usage: dict[str, int] = {}
     for r in results:
-        for name, value in r.usage.items():
-            total[name] = total.get(name, 0) + value
-    total_cost = cost_usd(total, model)
+        _add(agent_usage, r.usage)
+        _add(judge_usage, r.judge_usage)
+    agent_cost = cost_usd(agent_usage, model)
+    judge_cost = cost_usd(judge_usage, judge_model) if judge_model else None
+    line = summary(results, agent_cost, judge_cost)
 
     RESULTS_DIR.mkdir(exist_ok=True)
-    stem = RESULTS_DIR / f"spec-{datetime.now():%Y%m%d-%H%M%S}"
-    stem.with_suffix(".json").write_text(
-        json.dumps(
-            {
-                "model": model,
-                "usage": total,
-                "cost_usd": total_cost,
-                "results": [asdict(r) for r in results],
-            },
-            indent=2,
-            default=str,
-        )
-    )
-    stem.with_suffix(".md").write_text(markdown_report(results, model, total_cost))
+    stem = RESULTS_DIR / f"{name}-{datetime.now():%Y%m%d-%H%M%S}"
+    payload = {
+        "model": model,
+        "judge_model": judge_model,
+        "agent_usage": agent_usage,
+        "judge_usage": judge_usage,
+        "agent_cost_usd": agent_cost,
+        "judge_cost_usd": judge_cost,
+        "summary": line,
+        "results": [{**asdict(r), "judged_ok": r.judged_ok} for r in results],
+    }
+    stem.with_suffix(".json").write_text(json.dumps(payload, indent=2, default=str))
+    stem.with_suffix(".md").write_text(markdown_report(results, title, model, line))
 
     for r in results:
         failed = "; ".join(c["note"] for c in r.checks if not c["passed"]) or (r.error or "")
-        print(f"{r.id:3} {'pass' if r.passed else 'FAIL':4} {r.seconds:5.1f}s  {failed}")
-    passed = sum(r.passed for r in results)
-    cost = f", about ${total_cost:.2f}" if total_cost is not None else ""
-    print(f"\npassed {passed}/{len(results)}{cost}. Report: {stem.with_suffix('.md')}")
-    return 0 if passed == len(results) else 1
+        judged = {None: "    ", True: "ok  ", False: "FLAG"}[r.judged_ok]
+        print(
+            f"{r.id:6} {'pass' if r.passed else 'FAIL'} {judged} {r.seconds:5.1f}s  "
+            f"{failed}  {_judge_note(r)}"
+        )
+    print(f"\n{line}\nReport: {stem.with_suffix('.md')}")
+    all_ok = all(r.passed and r.judged_ok is not False for r in results)
+    return 0 if all_ok else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    return run_suite(build_cases(), "spec", "Spec eval", argv)
 
 
 if __name__ == "__main__":

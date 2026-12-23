@@ -181,7 +181,9 @@ class IssueSummary(BaseModel):
 
 
 class HourCount(BaseModel):
-    hour: int = Field(description="Hour of day, local site time, 0 to 23.")
+    hour: int = Field(
+        description="Hour of day, local site time, 0 to 23: hour 6 covers 06:00 to 06:59."
+    )
     rows: int
     kwh: float
 

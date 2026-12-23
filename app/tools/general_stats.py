@@ -118,7 +118,10 @@ class GeneralStatsOutput(BaseModel):
     max_ambient_temperature_c: float | None
     sunshine_hours: float = Field(description="Hours with irradiance >= 120 W/m2 (approximate).")
     sunshine_poa_fallback_intervals: int = Field(
-        description="5-minute rows where GHI was invalid and POA was used instead."
+        description=(
+            "5-minute rows of any irradiance, nights included, where GHI was invalid and POA "
+            "was used instead. Not a count of sunshine intervals."
+        )
     )
     coverage: Coverage
 

@@ -55,6 +55,8 @@ def test_energy_total(mini_loaded):
     assert out.coverage.intervals_expected == EXPECTED_INTERVALS
     assert out.coverage.intervals_with_power == INTERVALS_WITH_POWER
     assert out.breakdown is None
+    # The fixture meter wraps from 9,999,950 to 50 at 2024-03-10 12:00.
+    assert out.meter_rollovers == [datetime(2024, 3, 10, 12, 0)]
 
 
 def test_energy_daily_breakdown(mini_loaded):

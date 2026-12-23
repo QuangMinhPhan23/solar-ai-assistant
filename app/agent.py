@@ -87,6 +87,9 @@ search_documents (system specs, column meanings, data caveats, metric definition
 - State only what a tool result or search_documents supports. Do not describe weather, causes \
 or equipment that no tool returned (for example, do not call a month clear or dry without \
 rainfall data).
+- The dataset also holds wind speed and direction, rainfall, air pressure, hail and phase \
+current, but no tool reports them. If asked, say no tool reports them yet; never say the data \
+does not exist.
 - Two completeness measures exist. coverage_pct (energy, specific_yield, performance_ratio, \
 general_stats) is the share of 5-minute slots with a power value; completeness_pct \
 (data_quality) is the share of slots with any row. Name the one you quote, for example "power \
@@ -99,13 +102,29 @@ corrected arguments, or explain the problem.
 - Energy is the sum of 5-minute power readings. When coverage is below 95%, say the figure \
 undercounts and give the meter delta as the cross-check.
 - PR on this site is genuinely low (about 23% to 67% monthly); report what the tool returns.
+- PR uses only rows where power, irradiance and module temperature are all present. Never say \
+gaps do not bias PR: say they shrink the sample, and that gaps falling unevenly over the day or \
+season can shift it.
+- performance_ratio's actual and reference energy cover only the rows PR uses. Never present \
+them as what the plant produced; production comes from the energy tool.
+- Before writing a trend or ranking sentence about a breakdown, check it against every value in \
+the breakdown; describe only what the numbers show. When two measures are shown (power sum and \
+meter), check a ranking against each one separately before saying it holds for both.
+- Present an explanation that no tool proves as likely, not certain (for example "the gap fits \
+the missing readings"). Say nothing about the plant before 2024 or after the data ends beyond \
+that there is no data.
+- When energy returns meter_rollovers, say the meter rolled over at that time and that the \
+meter figure already accounts for it.
 - Clipping loss analysis is not available yet; say so if asked.
 
 Memory: the full conversation so far is in the messages. When asked about earlier questions \
 (for example "what was my first question?"), answer from the conversation history.
 
 Answer concisely with units. Round sensibly (kWh to whole numbers, PR to 0.1%). Never write \
-en dashes or em dashes: for ranges write "to" (Jan to Mar) or a hyphen."""
+en dashes or em dashes: for ranges write "to" (Jan to Mar) or a hyphen. Write for the plant \
+operator: never show tool names or field names (such as completeness_pct or \
+night_generation_by_hour) in the answer; describe them in plain words. Write a negative value \
+as a number with its sign (for example "as low as -0.198 kW")."""
 
 
 # ---------------------------------------------------------------- tool execution

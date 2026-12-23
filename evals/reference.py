@@ -21,6 +21,7 @@ SENTINEL_MIN_W_M2 = 99999
 IRRADIANCE_MAX_W_M2 = 1500
 POA_DAYLIGHT_MIN_W_M2 = 10
 SUNSHINE_MIN_W_M2 = 120
+METER_ROLLOVER_KWH = 10_000_000
 
 
 @lru_cache(maxsize=1)
@@ -55,6 +56,30 @@ def months(start: str, end: str) -> list[tuple[str, str]]:
 def energy_kwh(start: str, end: str) -> float:
     power = period(start, end).Active_Power
     return float(power[power >= 0].sum() * INTERVAL_HOURS)
+
+
+def daily_energy_kwh(start: str, end: str) -> pd.Series:
+    """Energy per calendar day (index: date), as energy_kwh applied to each day.
+
+    Days with no row at all are absent; days whose rows all lack power are 0.
+    """
+    f = period(start, end)
+    power = f.Active_Power.where(f.Active_Power >= 0, 0).fillna(0)
+    return power.groupby(f.timestamp.dt.date).sum() * INTERVAL_HOURS
+
+
+def meter_delta_kwh(start: str, end: str) -> float:
+    """Change of the cumulative meter over the period, as the energy tool defines it.
+
+    Sum of differences between consecutive non-null Active_Energy_Delivered_Received readings
+    inside the period (the step from the last reading before start is not counted). A drop of
+    more than half the rollover value is the meter wrapping at 10,000,000 kWh, so the rollover
+    value is added back to that difference.
+    """
+    meter = period(start, end).sort_values("timestamp").Active_Energy_Delivered_Received.dropna()
+    steps = meter.diff().dropna()
+    steps = steps.where(steps >= -METER_ROLLOVER_KWH / 2, steps + METER_ROLLOVER_KWH)
+    return float(steps.sum())
 
 
 def specific_yield(start: str, end: str) -> float:

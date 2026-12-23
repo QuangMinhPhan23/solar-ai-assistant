@@ -102,3 +102,11 @@ def test_tool_returns_cap_error_before_querying(monkeypatch):
 def test_rnd_keeps_none():
     assert common.rnd(None) is None
     assert common.rnd(1.23456, 3) == 1.235
+
+
+def test_breakdown_too_large_message_names_the_aggregation():
+    from app.tools.common import too_many_rows
+
+    assert "A daily breakdown" in too_many_rows(601, "day").message
+    assert "An hourly breakdown" in too_many_rows(9000, "hour").message
+    assert "A monthly breakdown" in too_many_rows(500, "month").message

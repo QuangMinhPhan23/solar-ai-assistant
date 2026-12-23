@@ -79,7 +79,12 @@ class PerformanceRatioOutput(BaseModel):
     end_date: str
     aggregation: str
     pr_pct: float = Field(description="Temperature-corrected performance ratio, percent.")
-    actual_energy_kwh: float = Field(description="Numerator: AC energy on the rows used, kWh.")
+    actual_energy_kwh: float = Field(
+        description=(
+            "Numerator: AC energy on the rows PR uses only, kWh. Not the period's production: "
+            "use the energy tool for that."
+        )
+    )
     reference_energy_kwh: float = Field(
         description="Denominator: temperature-corrected expected energy on the same rows, kWh."
     )

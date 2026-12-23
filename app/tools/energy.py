@@ -15,6 +15,7 @@ below 100% this sum undercounts. Each result therefore also carries:
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 
 from pydantic import BaseModel, Field
 
@@ -24,6 +25,7 @@ from app.tools.common import (
     AggregatedRangeInput,
     Bucket,
     Coverage,
+    DateRangeInput,
     ToolError,
     ToolSpec,
     check_against_data,
@@ -74,6 +76,22 @@ GROUP BY 1
 """
 
 
+METER_ROLLOVERS = """
+WITH readings AS (
+    SELECT DISTINCT ON (ts) ts, id, active_energy_delivered_received AS meter_kwh
+    FROM solar_readings
+    WHERE ts >= %(start)s AND ts < %(end_exclusive)s
+      AND active_energy_delivered_received IS NOT NULL
+    ORDER BY ts, id
+),
+deltas AS (
+    SELECT ts, meter_kwh - lag(meter_kwh) OVER (ORDER BY ts) AS delta_kwh
+    FROM readings
+)
+SELECT ts FROM deltas WHERE delta_kwh < -%(rollover_kwh)s / 2 ORDER BY ts
+"""
+
+
 class EnergyInput(AggregatedRangeInput):
     pass
 
@@ -97,6 +115,13 @@ class EnergyOutput(BaseModel):
     )
     power_sum_vs_meter_pct: float | None = Field(
         description="total_energy_kwh / meter_delta_kwh * 100; well below 100 means gaps."
+    )
+    meter_rollovers: list[datetime] = Field(
+        default_factory=list,
+        description=(
+            "Times the cumulative meter wrapped from 10,000,000 kWh back to 0 in the period. "
+            "meter_delta_kwh already adds each wrap back."
+        ),
     )
     coverage: Coverage
     breakdown: list[EnergyRow] | None = None
@@ -157,6 +182,12 @@ def total_meter_delta(rows: list[BucketEnergy]) -> float | None:
     return sum(deltas) if deltas else None
 
 
+def meter_rollovers(params: DateRangeInput) -> list[datetime]:
+    """Timestamps where the cumulative meter wrapped back to 0 within the period."""
+    sql_params = range_params(params, rollover_kwh=get_settings().meter_rollover_kwh)
+    return [r["ts"] for r in fetch_all(METER_ROLLOVERS, sql_params)]
+
+
 def run(params: EnergyInput) -> EnergyOutput | ToolError:
     rows = compute_energy(params)
     if isinstance(rows, ToolError):
@@ -190,6 +221,7 @@ def run(params: EnergyInput) -> EnergyOutput | ToolError:
             sum(r.intervals_with_power for r in rows),
             sum(r.bucket.intervals_expected for r in rows),
         ),
+        meter_rollovers=meter_rollovers(params),
         breakdown=breakdown,
     )
 
