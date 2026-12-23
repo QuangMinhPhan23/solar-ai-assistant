@@ -1,0 +1,33 @@
+# Fly.io config for the web demo. `fly launch --no-deploy --copy-config` sets the app name.
+# Secrets (never in this file): fly secrets set ANTHROPIC_API_KEY=... DEMO_PASSWORD=... DATABASE_URL=...
+primary_region = "syd"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  DEMO_DAILY_QUESTION_LIMIT = "200"
+  DEMO_SESSION_TURN_LIMIT = "20"
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  # Stops when nobody is using it, starts again on the next visit (a few seconds).
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 20
+    hard_limit = 40
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/healthz"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "20s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"
