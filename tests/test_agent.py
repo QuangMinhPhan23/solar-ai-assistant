@@ -184,6 +184,12 @@ def test_request_parameters():
     assert all(t["input_schema"]["type"] == "object" for t in request["tools"])
 
 
+def test_usage_is_summed_over_calls():
+    client = FakeClient([response(tool_use("u", "echo", JAN)), response(text("Done."))])
+    result = run(client)
+    assert result.usage == {"input_tokens": 20, "output_tokens": 10, "cache_read_input_tokens": 0}
+
+
 def test_fallbacks_can_be_turned_off():
     client = FakeClient([response(text("Hi."))])
     run(client, settings=Settings(_env_file=None, refusal_fallbacks=False))
@@ -231,3 +237,5 @@ def test_system_prompt_states_reference_date_and_default_month():
     assert "2025-08-23" in prompt
     assert "2025-07-01 to 2025-07-31" in prompt
     assert "1,058.4 kWp" in prompt
+    assert "night_generation_by_hour" in prompt
+    assert "\u2013" not in prompt and "\u2014" not in prompt

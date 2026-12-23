@@ -99,7 +99,12 @@ class ToolError(BaseModel):
 class Coverage(BaseModel):
     intervals_expected: int = Field(description="5-minute slots in the period, from the calendar.")
     intervals_with_power: int = Field(description="Slots with a non-null power reading.")
-    coverage_pct: float = Field(description="intervals_with_power / intervals_expected * 100.")
+    coverage_pct: float = Field(
+        description=(
+            "intervals_with_power / intervals_expected * 100: the share of 5-minute slots with "
+            "a power value. Not the share of rows that exist (data_quality completeness_pct)."
+        )
+    )
 
 
 def make_coverage(with_power: int, expected: int) -> Coverage:

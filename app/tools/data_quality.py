@@ -6,14 +6,15 @@ Reports, for the period:
 - irradiance above 1,500 W/m2, per irradiance column, with the 99999.9 logger sentinel counted
   separately from other high values (on GHI the sentinel runs for weeks in July and August 2025,
   and a drift above 1,500 W/m2 appears in March and April 2024);
-- night generation: power > 0 while POA < 10 W/m2, with the energy involved. The spec's rule
+- night generation: power > 0 while POA < 10 W/m2, with the energy involved and a count of
+  every flagged row by hour of day. The spec's rule
   ("power above 5% of minimum daytime production") is degenerate on this data, since the minimum
   daytime power is about 0.26 kW, so every positive reading below 10 W/m2 POA is reported. These
   rows are mostly real dawn and dusk output and the energy tool keeps them;
 - temperature outliers: ambient outside -10 to 60 degrees C, module outside -10 to 100 degrees C;
 - duplicate timestamps;
 - expected against actual 5-minute points per day or month, with wholly missing periods included;
-- up to 20 sample timestamps per issue.
+- the first 20 timestamps of each issue, in time order.
 """
 
 from __future__ import annotations
@@ -133,6 +134,17 @@ HAVING count(*) > 1
 ORDER BY ts
 """
 
+NIGHT_BY_HOUR = """
+SELECT extract(hour FROM ts)::int AS hour,
+       count(*) AS rows,
+       sum(active_power) * %(interval_hours)s AS kwh
+FROM solar_readings
+WHERE ts >= %(start)s AND ts < %(end_exclusive)s
+  AND active_power > 0 AND pyranometer_1 < %(poa_min)s
+GROUP BY 1
+ORDER BY 1
+"""
+
 POINTS_BY_BUCKET = """
 SELECT date_trunc(%(unit)s::text, ts) AS bucket, count(DISTINCT ts) AS actual_points
 FROM solar_readings
@@ -160,7 +172,18 @@ class ColumnNulls(BaseModel):
 class IssueSummary(BaseModel):
     count: int
     pct_of_rows: float
-    sample_timestamps: list[datetime]
+    sample_timestamps: list[datetime] = Field(
+        description=(
+            f"The first {SAMPLE_LIMIT} flagged timestamps in time order, not a sample of the "
+            "whole period: do not generalise from them."
+        )
+    )
+
+
+class HourCount(BaseModel):
+    hour: int = Field(description="Hour of day, local site time, 0 to 23.")
+    rows: int
+    kwh: float
 
 
 class IrradianceIssues(BaseModel):
@@ -182,8 +205,14 @@ class DataQualityOutput(BaseModel):
     total_rows: int
     distinct_timestamps: int
     expected_points: int = Field(description="5-minute slots in the calendar period.")
-    missing_points: int
-    completeness_pct: float
+    missing_points: int = Field(description="Slots with no row at all.")
+    completeness_pct: float = Field(
+        description=(
+            "Slots that have a row / expected slots * 100. A row can still hold empty values "
+            "(see nulls), so this is higher than the energy tools' coverage_pct, which counts "
+            "slots with a power value."
+        )
+    )
     nulls: list[ColumnNulls]
     negative_power: IssueSummary
     negative_power_min_kw: float | None
@@ -192,6 +221,9 @@ class DataQualityOutput(BaseModel):
     plane_of_array_irradiance: IrradianceIssues
     night_generation: IssueSummary = Field(description="Power > 0 kW with POA < 10 W/m2.")
     night_generation_kwh: float
+    night_generation_by_hour: list[HourCount] = Field(
+        description="Every night generation row, counted by hour of day: use this to say when."
+    )
     ambient_temperature_outliers: IssueSummary
     module_temperature_outliers: IssueSummary
     duplicate_timestamps: IssueSummary
@@ -238,6 +270,10 @@ def run(params: DataQualityInput) -> DataQualityOutput | ToolError:
         samples.setdefault(row["issue"], []).append(row["ts"])
     duplicates = fetch_all(DUPLICATES, sql_params)
     points = {r["bucket"]: r["actual_points"] for r in fetch_all(POINTS_BY_BUCKET, sql_params)}
+    night_by_hour = [
+        HourCount(hour=r["hour"], rows=r["rows"], kwh=rnd(r["kwh"]))
+        for r in fetch_all(NIGHT_BY_HOUR, sql_params)
+    ]
 
     def pct(n: int) -> float:
         return rnd(100.0 * n / total)
@@ -284,6 +320,7 @@ def run(params: DataQualityInput) -> DataQualityOutput | ToolError:
         ),
         night_generation=issue("night_generation", counts["night_generation_rows"]),
         night_generation_kwh=rnd(counts["night_generation_kwh"]),
+        night_generation_by_hour=night_by_hour,
         ambient_temperature_outliers=issue(
             "ambient_temperature_outlier", counts["ambient_temperature_outliers"]
         ),

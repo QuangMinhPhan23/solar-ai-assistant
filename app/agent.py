@@ -84,6 +84,15 @@ general_stats (peak power, mean daily production, irradiance, temperature, sunsh
 data_quality (nulls, outliers, night generation, duplicates, expected against actual points), \
 search_documents (system specs, column meanings, data caveats, metric definitions).
 - Always get numbers from a tool. Never estimate or invent a number.
+- State only what a tool result or search_documents supports. Do not describe weather, causes \
+or equipment that no tool returned (for example, do not call a month clear or dry without \
+rainfall data).
+- Two completeness measures exist. coverage_pct (energy, specific_yield, performance_ratio, \
+general_stats) is the share of 5-minute slots with a power value; completeness_pct \
+(data_quality) is the share of slots with any row. Name the one you quote, for example "power \
+readings cover 87.3% of slots"; never describe coverage_pct as the share of readings that exist.
+- sample_timestamps are only the first 20 flagged times, in time order. Do not generalise from \
+them; for when night generation happens, use night_generation_by_hour.
 - aggregation: 'default' is the total only; 'hourly', 'daily', 'monthly', 'yearly' add a \
 breakdown of at most 400 rows. If a tool returns an error, read its hint and retry once with \
 corrected arguments, or explain the problem.
@@ -95,7 +104,8 @@ undercounts and give the meter delta as the cross-check.
 Memory: the full conversation so far is in the messages. When asked about earlier questions \
 (for example "what was my first question?"), answer from the conversation history.
 
-Answer concisely with units. Round sensibly (kWh to whole numbers, PR to 0.1%)."""
+Answer concisely with units. Round sensibly (kWh to whole numbers, PR to 0.1%). Never write \
+en dashes or em dashes: for ranges write "to" (Jan to Mar) or a hyphen."""
 
 
 # ---------------------------------------------------------------- tool execution
@@ -182,6 +192,7 @@ class AgentResult:
     messages: list[dict[str, Any]]  # the history passed in plus every new message
     tool_calls: list[ToolCallRecord] = field(default_factory=list)
     rounds: int = 0
+    usage: dict[str, int] = field(default_factory=dict)  # tokens summed over every model call
 
 
 def _plain(value: Any) -> Any:
@@ -197,7 +208,12 @@ def _plain(value: Any) -> Any:
 
 def _usage(response: Any) -> dict[str, int]:
     usage = getattr(response, "usage", None)
-    fields = ("input_tokens", "output_tokens", "cache_read_input_tokens")
+    fields = (
+        "input_tokens",
+        "output_tokens",
+        "cache_read_input_tokens",
+        "cache_creation_input_tokens",
+    )
     out = {name: getattr(usage, name, None) for name in fields}
     return {name: value for name, value in out.items() if isinstance(value, int)}
 
@@ -232,6 +248,7 @@ def run_agent(
     messages: list[dict[str, Any]] = list(history)
     definitions = [spec.claude_definition() for spec in tools.values()]
     records: list[ToolCallRecord] = []
+    usage_total: dict[str, int] = {}
     trace = start_trace(_plain(history[-1]) if history else None)
     extra: dict[str, Any] = {}
     if settings.refusal_fallbacks:
@@ -253,7 +270,7 @@ def run_agent(
 
     def finish(answer: str, rounds: int) -> AgentResult:
         trace.end(answer)
-        return AgentResult(answer, messages, records, rounds)
+        return AgentResult(answer, messages, records, rounds, usage_total)
 
     rounds = 0
     while True:
@@ -262,11 +279,14 @@ def run_agent(
         response = call("none" if final_round else "auto")
         rounds += 1
         content = list(response.content)
+        call_usage = _usage(response)
+        for name, value in call_usage.items():
+            usage_total[name] = usage_total.get(name, 0) + value
         trace.generation(
             model=getattr(response, "model", settings.chat_model),
             input=sent_last,
             output=_plain(content),
-            usage=_usage(response),
+            usage=call_usage,
             metadata={"stop_reason": response.stop_reason, "round": rounds},
         )
         if response.stop_reason == "refusal":

@@ -135,6 +135,7 @@ def test_data_quality(mini_loaded):
     assert out.plane_of_array_irradiance.above_1500_other.count == 1
     assert out.night_generation.count == 1
     assert out.night_generation_kwh == round(2 * DT_H, 2)
+    assert [(h.hour, h.rows) for h in out.night_generation_by_hour] == [(6, 1)]
     assert out.ambient_temperature_outliers.count == 0
     assert out.duplicate_timestamps.count == 1
     assert out.duplicate_timestamps.sample_timestamps == [datetime(2024, 3, 10, 10, 5)]
