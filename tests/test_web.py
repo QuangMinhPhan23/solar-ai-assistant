@@ -5,7 +5,7 @@ from pydantic import SecretStr
 
 from app.agent import AgentResult, ToolCallRecord
 from app.config import Settings
-from app.web import create_app
+from app.web import create_app, split_suggestions
 
 
 class FakeAgent:
@@ -107,3 +107,28 @@ def test_security_headers_and_no_api_docs():
     assert response.headers["x-content-type-options"] == "nosniff"
     assert client.get("/docs").status_code == 404
     assert client.get("/static/app.js").status_code == 200
+
+
+def test_suggested_questions_are_split_from_the_answer():
+    answer = (
+        "The plant made 881,332 kWh in 2024.\n\n"
+        "Suggested questions:\n- Which month was best in 2024?\n* How does 2025 compare?\n"
+    )
+    body, suggestions = split_suggestions(answer)
+    assert body == "The plant made 881,332 kWh in 2024."
+    assert suggestions == ["Which month was best in 2024?", "How does 2025 compare?"]
+
+
+def test_suggestion_heading_variants_and_no_suggestions():
+    body, suggestions = split_suggestions("Done.\n\n**Suggested questions**\n1. Why?\n2. When?")
+    assert (body, suggestions) == ("Done.", ["Why?", "When?"])
+    assert split_suggestions("Just an answer.") == ("Just an answer.", [])
+    assert split_suggestions("Suggested questions:\n") == ("Suggested questions:", [])
+
+
+def test_chat_returns_suggestions_as_their_own_list():
+    agent = FakeAgent(answer="881,332 kWh.\n\nSuggested questions:\n- Best month?")
+    client, _ = make(agent)
+    body = ask(client, "2024 energy?").json()
+    assert body["suggestions"] == ["Best month?"]
+    assert "Best month" not in body["answer_html"]

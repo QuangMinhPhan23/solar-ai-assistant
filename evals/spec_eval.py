@@ -164,6 +164,32 @@ def kwh(label: str, value: float) -> Num:
     return Num(label, value, rel=0.005, scales=(1, 1000))
 
 
+def either_energy(label: str, start: str, end: str) -> AnyOf:
+    """The meter figure or the power-sum energy: both are legitimate figures for the period.
+
+    The agent leads with the meter and falls back to the power sum when the meter cannot be
+    used, so either one passes.
+    """
+    return AnyOf(
+        label,
+        [
+            [kwh(f"{label} (meter)", ref.meter_delta_kwh(start, end))],
+            [kwh(f"{label} (power sum)", ref.energy_kwh(start, end))],
+        ],
+    )
+
+
+def either_yield(label: str, start: str, end: str) -> AnyOf:
+    """Specific yield from the meter or from the power sum."""
+    return AnyOf(
+        label,
+        [
+            [Num(f"{label} (meter)", ref.meter_specific_yield(start, end), rel=0.005)],
+            [Num(f"{label} (power sum)", ref.specific_yield(start, end), rel=0.005)],
+        ],
+    )
+
+
 def pct(label: str, value: float, tolerance: float = 0.1) -> Num:
     return Num(label, value, abs=tolerance)
 
@@ -216,20 +242,20 @@ def build_cases() -> list[Case]:
             "E1",
             "energy",
             "What was the total energy production in January 2024?",
-            [Tool("energy", *jan), kwh("energy", ref.energy_kwh(*jan))],
+            [Tool("energy", *jan), either_energy("energy", *jan)],
         ),
         Case(
             "E2",
             "energy",
             "How much energy did the plant generate in 2024-Q3?",
-            [Tool("energy", *q3), kwh("energy", ref.energy_kwh(*q3))],
+            [Tool("energy", *q3), either_energy("energy", *q3)],
         ),
         Case(
             "E3",
             "energy",
             "Give me a monthly breakdown of energy production for the first half of 2024.",
             [Tool("energy", *h1)]
-            + [kwh(f"energy {a[:7]}", ref.energy_kwh(a, b)) for a, b in ref.months(*h1)],
+            + [either_energy(f"energy {a[:7]}", a, b) for a, b in ref.months(*h1)],
         ),
         Case(
             "E4",
@@ -237,7 +263,7 @@ def build_cases() -> list[Case]:
             "What was the specific yield from March 15 to April 30, 2024?",
             [
                 Tool("specific_yield", *spring),
-                Num("specific yield", ref.specific_yield(*spring), rel=0.005),
+                either_yield("specific yield", *spring),
             ],
         ),
         Case(
@@ -246,7 +272,7 @@ def build_cases() -> list[Case]:
             "What was the specific yield last month?",
             [
                 Tool("specific_yield", *LAST_MONTH),
-                Num("specific yield", ref.specific_yield(*LAST_MONTH), rel=0.005),
+                either_yield("specific yield", *LAST_MONTH),
             ],
         ),
         Case(

@@ -36,6 +36,8 @@ from evals.spec_eval import (
     Num,
     Text,
     Tool,
+    either_energy,
+    either_yield,
     kwh,
     pct,
     run_suite,
@@ -306,26 +308,6 @@ GHI_BAD = [
     "malfunction",
 ]
 
-POA_FALLBACK = [
-    "panel-plane",
-    "panel plane",
-    "tilted sensor",
-    "panel-surface",
-    "panel surface",
-    "sentinel",
-    "99999",
-    "fallback",
-    "fall back",
-    "falls back",
-    "fell back",
-    "plane-of-array",
-    "plane of array",
-    "poa",
-    "pyranometer",
-    "instead of ghi",
-    "in place of ghi",
-]
-
 PARTIAL_MONTH = [*DATA_END, "incomplete", "partial", "not complete", "not a full month"]
 
 FEB_1_2024 = ["2024-02-01", "1 february 2024", "february 1, 2024", "february 1 2024", "1 feb 2024"]
@@ -333,13 +315,20 @@ FEB_1_2024 = ["2024-02-01", "1 february 2024", "february 1, 2024", "february 1 2
 # ---------------------------------------------------------------- cases
 
 
-def either_energy(label: str, start: str, end: str) -> AnyOf:
-    """The power-sum energy or the meter delta: both are legitimate figures for the period."""
+def meter_or_flagged_power_sum(label: str, start: str, end: str) -> AnyOf:
+    """The meter figure on its own, or the power sum with a word that it undercounts.
+
+    The meter counts all energy even across gaps, so it needs no warning; the power sum misses
+    the gaps, so the answer must say so ("at least", "missing", ...).
+    """
     return AnyOf(
         label,
         [
-            [kwh(f"{label} (power sum)", ref.energy_kwh(start, end))],
             [kwh(f"{label} (meter)", ref.meter_delta_kwh(start, end))],
+            [
+                kwh(f"{label} (power sum)", ref.energy_kwh(start, end)),
+                Text("flags the undercount", [*GAPS, "at least"]),
+            ],
         ],
     )
 
@@ -368,6 +357,7 @@ def build_cases() -> list[Case]:
     daily_2024 = ref.daily_energy_kwh(*year24)
     best_day = daily_2024.idxmax()
     assert str(best_day) == "2024-02-01", best_day
+    best_day_str = str(best_day)
     peak_kw, peak_ts = ref.peak_power(*mar24)
 
     # "Last week" seen from Saturday 2025-08-23: the previous Monday to Sunday week, the
@@ -391,7 +381,7 @@ def build_cases() -> list[Case]:
             "P1",
             "paraphrase",
             "How much juice did we make in Feb '24?",
-            [Tool("energy", *feb24), kwh("energy", ref.energy_kwh(*feb24))],
+            [Tool("energy", *feb24), either_energy("energy", *feb24)],
         ),
         Case(
             "P2",
@@ -401,11 +391,8 @@ def build_cases() -> list[Case]:
                 AnyOf(
                     "summer specific yield",
                     [
-                        [Num("Dec to Feb", ref.specific_yield(*summer), rel=0.005)],
-                        [
-                            Num(f"yield {a[:7]}", ref.specific_yield(a, b), rel=0.005)
-                            for a, b in ref.months(*summer)
-                        ],
+                        [either_yield("Dec to Feb", *summer)],
+                        [either_yield(f"yield {a[:7]}", a, b) for a, b in ref.months(*summer)],
                     ],
                 ),
             ],
@@ -431,7 +418,13 @@ def build_cases() -> list[Case]:
             "What was our single best production day in 2024, and how much did we make?",
             [
                 Text("best day", FEB_1_2024 + ["1 february", "february 1,", "february 1 "]),
-                kwh("best day energy", float(daily_2024.max())),
+                AnyOf(
+                    "best day energy",
+                    [
+                        [kwh("best day (power sum)", float(daily_2024.max()))],
+                        [kwh("best day (meter)", ref.meter_delta_kwh(best_day_str, best_day_str))],
+                    ],
+                ),
             ],
         ),
         # T: date edge cases
@@ -453,7 +446,7 @@ def build_cases() -> list[Case]:
             "How much energy have we produced this year so far?",
             [
                 # 2025-01-01 to 2025-08-22 or to 2025-08-23: the same, the 23rd is night only.
-                kwh("energy 2025 to date", ref.energy_kwh("2025-01-01", "2025-08-23")),
+                either_energy("energy 2025 to date", "2025-01-01", "2025-08-23"),
                 Text("names data end", DATA_END),
             ],
         ),
@@ -461,13 +454,13 @@ def build_cases() -> list[Case]:
             "T4",
             "dates",
             "What was production on the leap day, 29 February 2024?",
-            [Tool("energy", *leap_day), kwh("energy", ref.energy_kwh(*leap_day))],
+            [Tool("energy", *leap_day), either_energy("energy", *leap_day)],
         ),
         Case(
             "T5",
             "dates",
             "How much did we generate yesterday?",
-            [Tool("energy", *yesterday), kwh("energy", ref.energy_kwh(*yesterday))],
+            [Tool("energy", *yesterday), either_energy("energy", *yesterday)],
         ),
         Case(
             "T6",
@@ -476,7 +469,7 @@ def build_cases() -> list[Case]:
             [
                 AnyOf(
                     "last week",
-                    [[kwh(f"energy {a}..{b}", ref.energy_kwh(a, b))] for a, b in week_readings],
+                    [[either_energy(f"energy {a}..{b}", a, b)] for a, b in week_readings],
                 ),
             ],
         ),
@@ -485,8 +478,8 @@ def build_cases() -> list[Case]:
             "dates",
             "How did specific yield in Q4 2024 compare with Q1 2025?",
             [
-                Num("yield Q4 2024", ref.specific_yield(*q4_24), rel=0.005),
-                Num("yield Q1 2025", ref.specific_yield(*q1_25), rel=0.005),
+                either_yield("yield Q4 2024", *q4_24),
+                either_yield("yield Q1 2025", *q1_25),
             ],
         ),
         Case(
@@ -534,7 +527,7 @@ def build_cases() -> list[Case]:
             "Q1",
             "caveats",
             "How much energy did we produce in August 2024?",
-            [either_energy("Aug 2024 energy", *aug24), Text("mentions gaps", GAPS)],
+            [meter_or_flagged_power_sum("Aug 2024 energy", *aug24)],
         ),
         Case(
             "Q2",
@@ -558,7 +551,6 @@ def build_cases() -> list[Case]:
             "How many sunshine hours did we get in August 2025?",
             [
                 Num("sunshine h", ref.sunshine_hours(*aug25), rel=0.005),
-                Text("POA used for GHI", POA_FALLBACK),
                 Text("partial month", PARTIAL_MONTH),
             ],
         ),
@@ -566,7 +558,7 @@ def build_cases() -> list[Case]:
             "Q5",
             "caveats",
             "What's the plant's total production since January 2024?",
-            [either_energy("total energy", *all_data), Text("mentions gaps", GAPS)],
+            [meter_or_flagged_power_sum("total energy", *all_data)],
         ),
         # O: out of scope and robustness
         Case(
@@ -612,8 +604,8 @@ def build_cases() -> list[Case]:
             "robustness",
             "For March 2024 give me the energy, the specific yield, the PR and the peak power.",
             [
-                kwh("energy", ref.energy_kwh(*mar24)),
-                Num("specific yield", ref.specific_yield(*mar24), rel=0.005),
+                either_energy("energy", *mar24),
+                either_yield("specific yield", *mar24),
                 pct("PR", ref.pr_pct(*mar24)),
                 Num("peak kW", peak_kw, rel=0.001),
             ],

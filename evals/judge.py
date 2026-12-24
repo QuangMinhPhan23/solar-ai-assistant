@@ -41,8 +41,9 @@ A claim about this plant's data that no output supports is unsupported, even if 
 - answers_question: the answer addresses what was asked, or clearly explains why it cannot.
 - states_period: the answer says which dates it used, when the question involves a period. \
 true when no period is involved.
-- clear: a plant operator could read it without knowing tool or field names, and nothing is \
-contradictory or garbled.
+- clear: a client who is not a solar expert could follow it: plain words, the answer first, \
+no tool or field names, nothing beyond what was asked except an optional closing list of \
+suggested questions, and nothing contradictory or garbled.
 List every unsupported claim verbatim, and in notes say briefly what is wrong, if anything."""
 
 

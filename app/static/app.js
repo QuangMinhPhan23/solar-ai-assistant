@@ -42,6 +42,20 @@ function addMeta(bubble, tools) {
   bubble.appendChild(meta);
 }
 
+function addSuggestions(bubble, suggestions) {
+  if (!suggestions.length) return;
+  const list = document.createElement("div");
+  list.className = "suggestions";
+  suggestions.forEach((text) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = text;
+    button.addEventListener("click", () => ask(text));
+    list.appendChild(button);
+  });
+  bubble.appendChild(list);
+}
+
 async function ask(question) {
   if (busy || !question.trim()) return;
   busy = true;
@@ -76,6 +90,7 @@ async function ask(question) {
     }
     sessionId = data.session_id;
     const bubble = addMessage("bot", data.answer_html, true);
+    addSuggestions(bubble, data.suggestions || []);
     addMeta(bubble, data.tools_used || []);
   } catch {
     clearInterval(tick);

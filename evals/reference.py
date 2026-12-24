@@ -86,6 +86,10 @@ def specific_yield(start: str, end: str) -> float:
     return energy_kwh(start, end) / DC_CAPACITY_KWP
 
 
+def meter_specific_yield(start: str, end: str) -> float:
+    return meter_delta_kwh(start, end) / DC_CAPACITY_KWP
+
+
 def pr_pct(start: str, end: str) -> float:
     f = period(start, end)
     f = f[

@@ -10,6 +10,7 @@ across all visitors and a per-chat limit cap what the demo can spend.
 from __future__ import annotations
 
 import logging
+import re
 import secrets
 import threading
 import time
@@ -59,6 +60,7 @@ class ChatResponse(BaseModel):
     session_id: str
     answer_html: str
     tools_used: list[str] = Field(description="Tool names in call order, without repeats.")
+    suggestions: list[str] = Field(description="Follow-up questions, shown as buttons.")
     turns_left: int
 
 
@@ -106,6 +108,27 @@ class Store:
         cutoff = time.monotonic() - SESSION_IDLE_SECONDS
         for key in [k for k, s in self._sessions.items() if s.last_used < cutoff]:
             del self._sessions[key]
+
+
+SUGGESTION_HEADING = re.compile(r"^\W*suggested questions\W*$", re.IGNORECASE)
+SUGGESTION_ITEM = re.compile(r"^\s*(?:[-*\u2022]|\d+[.)])\s+(.+?)\s*$")
+
+
+def split_suggestions(answer: str) -> tuple[str, list[str]]:
+    """The answer without its closing "Suggested questions" list, and that list's questions.
+
+    The agent ends each answer with such a list; the page shows it as buttons. An answer
+    without one, or with a heading and no questions, comes back unchanged.
+    """
+    lines = answer.strip().splitlines()
+    for index in range(len(lines) - 1, -1, -1):
+        if SUGGESTION_HEADING.match(lines[index]):
+            items = [SUGGESTION_ITEM.match(line) for line in lines[index + 1 :] if line.strip()]
+            if items and all(items):
+                body = "\n".join(lines[:index]).strip()
+                return body, [item.group(1).strip("* ") for item in items]
+            break
+    return answer.strip(), []
 
 
 def tools_used(result: AgentResult) -> list[str]:
@@ -188,10 +211,12 @@ def create_app(
             session.history = result.messages
             session.turns += 1
             session.last_used = time.monotonic()
+            body, suggestions = split_suggestions(result.answer)
             return ChatResponse(
                 session_id=session_id,
-                answer_html=markdown.render(result.answer),
+                answer_html=markdown.render(body),
                 tools_used=tools_used(result),
+                suggestions=suggestions,
                 turns_left=settings.demo_session_turn_limit - session.turns,
             )
         finally:
