@@ -1,6 +1,8 @@
-# Fly.io config for the web demo. `fly launch --no-deploy --copy-config` sets the app name.
+# Fly.io config for the web demo.
 # Secrets (never in this file): fly secrets set ANTHROPIC_API_KEY=... DEMO_PASSWORD=... DATABASE_URL=...
-primary_region = "syd"
+app = "solar-ai-assistant"
+# Singapore: the closest region Fly.io offers to Australia.
+primary_region = "sin"
 
 [build]
   dockerfile = "Dockerfile"
