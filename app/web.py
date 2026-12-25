@@ -17,7 +17,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field
 
 from app.agent import AgentResult, run_agent
 from app.config import Settings, get_settings
+from app.database import fetch_one
 
 log = logging.getLogger(__name__)
 
@@ -73,13 +74,11 @@ class Session:
 
 
 class Store:
-    """In-memory chats plus the daily question counter."""
+    """In-memory chats."""
 
     def __init__(self) -> None:
         self._sessions: OrderedDict[str, Session] = OrderedDict()
         self._lock = threading.Lock()
-        self._day = date.today()
-        self._questions_today = 0
 
     def session(self, session_id: str | None) -> tuple[str, Session]:
         with self._lock:
@@ -92,17 +91,6 @@ class Store:
             while len(self._sessions) > MAX_SESSIONS:
                 self._sessions.popitem(last=False)
             return new_id, self._sessions[new_id]
-
-    def take_question(self, daily_limit: int) -> bool:
-        """Count one question against today's limit; False when the limit is reached."""
-        with self._lock:
-            today = date.today()
-            if today != self._day:
-                self._day, self._questions_today = today, 0
-            if self._questions_today >= daily_limit:
-                return False
-            self._questions_today += 1
-            return True
 
     def _drop_idle(self) -> None:
         cutoff = time.monotonic() - SESSION_IDLE_SECONDS
@@ -139,28 +127,136 @@ def tools_used(result: AgentResult) -> list[str]:
     return seen
 
 
+# ---------------------------------------------------------------- daily question limit
+
+COUNT_QUESTION = """
+INSERT INTO demo_usage (day, questions) VALUES (%(day)s, 1)
+ON CONFLICT (day) DO UPDATE SET questions = demo_usage.questions + 1
+    WHERE demo_usage.questions < %(limit)s
+RETURNING questions
+"""
+
+
+def utc_today() -> date:
+    return datetime.now(UTC).date()
+
+
+def database_question_counter(daily_limit: int) -> bool:
+    """Count one question against today's limit in the database; False once it is reached.
+
+    One atomic statement, so the count holds across restarts and parallel requests.
+    """
+    if daily_limit <= 0:
+        return False
+    row = fetch_one(COUNT_QUESTION, {"day": utc_today(), "limit": daily_limit})
+    return row is not None
+
+
+class MemoryQuestionCounter:
+    """The same limit kept in memory, for tests and for running without the table."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._day = utc_today()
+        self._count = 0
+
+    def __call__(self, daily_limit: int) -> bool:
+        with self._lock:
+            today = utc_today()
+            if today != self._day:
+                self._day, self._count = today, 0
+            if self._count >= daily_limit:
+                return False
+            self._count += 1
+            return True
+
+
+# ---------------------------------------------------------------- wrong password blocking
+
+
+class LoginThrottle:
+    """Blocks an address after MAX_FAILURES wrong passwords within WINDOW_SECONDS."""
+
+    MAX_FAILURES = 10
+    WINDOW_SECONDS = 15 * 60
+    MAX_ADDRESSES = 10_000
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._failures: OrderedDict[str, list[float]] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def _recent(self, address: str) -> list[float]:
+        cutoff = self._clock() - self.WINDOW_SECONDS
+        times = [t for t in self._failures.get(address, []) if t > cutoff]
+        if times:
+            self._failures[address] = times
+        else:
+            self._failures.pop(address, None)
+        return times
+
+    def is_blocked(self, address: str) -> bool:
+        with self._lock:
+            return len(self._recent(address)) >= self.MAX_FAILURES
+
+    def record_failure(self, address: str) -> None:
+        with self._lock:
+            times = self._recent(address)
+            times.append(self._clock())
+            self._failures[address] = times
+            self._failures.move_to_end(address)
+            while len(self._failures) > self.MAX_ADDRESSES:
+                self._failures.popitem(last=False)
+
+    def clear(self, address: str) -> None:
+        with self._lock:
+            self._failures.pop(address, None)
+
+
+def client_address(request: Request) -> str:
+    """The visitor's address. Fly's proxy sets Fly-Client-IP; locally it is the socket peer."""
+    forwarded = request.headers.get("fly-client-ip", "").strip()
+    if forwarded:
+        return forwarded
+    return request.client.host if request.client else "unknown"
+
+
 def create_app(
     settings: Settings | None = None,
     answer: Callable[[list[dict[str, Any]]], AgentResult] = run_agent,
+    count_question: Callable[[int], bool] = database_question_counter,
 ) -> FastAPI:
-    """The web app. answer(history) runs the agent; tests pass a fake one."""
+    """The web app. answer(history) runs the agent and count_question(limit) counts one
+    question against the daily limit; tests pass fakes for both."""
     settings = settings or get_settings()
     store = Store()
+    throttle = LoginThrottle()
     app = FastAPI(title="Solar AI Assistant", docs_url=None, redoc_url=None, openapi_url=None)
 
     def require_password(
+        request: Request,
         credentials: Annotated[HTTPBasicCredentials | None, Depends(BASIC_AUTH)],
     ) -> None:
         if settings.demo_password is None:
             return
+        address = client_address(request)
+        if throttle.is_blocked(address):
+            raise HTTPException(
+                status_code=429,
+                detail="Too many wrong passwords. Try again in 15 minutes.",
+            )
         expected = settings.demo_password.get_secret_value().encode()
         given = (credentials.password if credentials else "").encode()
-        if not secrets.compare_digest(given, expected):
-            raise HTTPException(
-                status_code=401,
-                detail="Password required.",
-                headers={"WWW-Authenticate": 'Basic realm="Solar AI Assistant"'},
-            )
+        if secrets.compare_digest(given, expected):
+            throttle.clear(address)
+            return
+        if credentials is not None:  # a browser's first visit sends no password: not a guess
+            throttle.record_failure(address)
+        raise HTTPException(
+            status_code=401,
+            detail="Password required.",
+            headers={"WWW-Authenticate": 'Basic realm="Solar AI Assistant"'},
+        )
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next: Callable) -> Any:
@@ -194,7 +290,7 @@ def create_app(
                 raise HTTPException(
                     status_code=429, detail="This chat is full. Start a new chat to keep going."
                 )
-            if not store.take_question(settings.demo_daily_question_limit):
+            if not count_question(settings.demo_daily_question_limit):
                 raise HTTPException(
                     status_code=429,
                     detail="The demo has reached its question limit for today. Try tomorrow.",

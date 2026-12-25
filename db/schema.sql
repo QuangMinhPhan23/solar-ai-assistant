@@ -94,3 +94,9 @@ AS $$
     ORDER BY rrf_score DESC, dc.id
     LIMIT match_count;
 $$;
+
+-- Questions asked on the web demo per day (UTC), so the daily limit survives restarts.
+CREATE TABLE IF NOT EXISTS demo_usage (
+    day        date PRIMARY KEY,
+    questions  integer NOT NULL
+);

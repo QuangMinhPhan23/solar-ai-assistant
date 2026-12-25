@@ -1,11 +1,18 @@
 """The web demo: password, limits, safe rendering and chat history. The agent is faked."""
 
+import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from app.agent import AgentResult, ToolCallRecord
 from app.config import Settings
-from app.web import create_app, split_suggestions
+from app.web import (
+    LoginThrottle,
+    MemoryQuestionCounter,
+    create_app,
+    database_question_counter,
+    split_suggestions,
+)
 
 
 class FakeAgent:
@@ -23,10 +30,11 @@ class FakeAgent:
         return AgentResult(answer=self.answer, messages=[*history, reply], tool_calls=calls)
 
 
-def make(agent=None, **overrides):
+def make(agent=None, counter=None, **overrides):
     settings = Settings(_env_file=None, **overrides)
     agent = agent or FakeAgent()
-    return TestClient(create_app(settings, answer=agent)), agent
+    counter = counter or MemoryQuestionCounter()
+    return TestClient(create_app(settings, answer=agent, count_question=counter)), agent
 
 
 def ask(client, question, session_id=None, auth=None):
@@ -132,3 +140,51 @@ def test_chat_returns_suggestions_as_their_own_list():
     body = ask(client, "2024 energy?").json()
     assert body["suggestions"] == ["Best month?"]
     assert "Best month" not in body["answer_html"]
+
+
+def test_wrong_passwords_block_that_address_for_a_while():
+    client, _ = make(demo_password=SecretStr("sunny"))
+    for _ in range(LoginThrottle.MAX_FAILURES):
+        assert ask(client, "hi", auth=("x", "guess")).status_code == 401
+    blocked = ask(client, "hi", auth=("x", "sunny"))
+    assert blocked.status_code == 429
+    assert "wrong password" in blocked.json()["detail"].lower()
+    assert client.get("/", auth=("x", "sunny")).status_code == 429
+
+
+def test_throttle_counts_per_address_and_forgets_after_the_window():
+    now = [1000.0]
+    throttle = LoginThrottle(clock=lambda: now[0])
+    for _ in range(LoginThrottle.MAX_FAILURES):
+        throttle.record_failure("1.1.1.1")
+    assert throttle.is_blocked("1.1.1.1")
+    assert not throttle.is_blocked("2.2.2.2")
+    now[0] += LoginThrottle.WINDOW_SECONDS + 1
+    assert not throttle.is_blocked("1.1.1.1")
+
+
+def test_fly_client_ip_header_is_used_for_the_address():
+    client, _ = make(demo_password=SecretStr("sunny"))
+    for _ in range(LoginThrottle.MAX_FAILURES):
+        client.post(
+            "/api/chat",
+            json={"question": "hi"},
+            auth=("x", "guess"),
+            headers={"Fly-Client-IP": "9.9.9.9"},
+        )
+    other = client.post(
+        "/api/chat",
+        json={"question": "hi"},
+        auth=("x", "sunny"),
+        headers={"Fly-Client-IP": "8.8.8.8"},
+    )
+    assert other.status_code == 200
+
+
+@pytest.mark.db
+def test_daily_count_lives_in_the_database_and_survives_a_restart(db_schema):
+    assert database_question_counter(2) is True
+    assert database_question_counter(2) is True
+    assert database_question_counter(2) is False  # a new app process sees the same count
+    client, _ = make(counter=database_question_counter, demo_daily_question_limit=2)
+    assert ask(client, "one more").status_code == 429
