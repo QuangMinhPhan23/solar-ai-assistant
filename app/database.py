@@ -37,7 +37,7 @@ def get_pool() -> ConnectionPool:
     global _pool
     with _lock:
         if _pool is None:
-            _pool = ConnectionPool(
+            pool = ConnectionPool(
                 get_settings().database_url,
                 min_size=1,
                 max_size=5,
@@ -45,7 +45,14 @@ def get_pool() -> ConnectionPool:
                 configure=_configure,
                 kwargs={"row_factory": dict_row},
             )
-            _pool.open(wait=True, timeout=10)
+            try:
+                pool.open(wait=True, timeout=20)
+            except Exception:
+                # Right after the app wakes up the first connection can fail. Drop this pool
+                # so the next request starts a fresh one instead of reusing a broken one.
+                pool.close()
+                raise
+            _pool = pool
             # Without this the pool's worker threads hold the process for about 20 s at exit.
             atexit.register(close_pool)
         return _pool

@@ -353,7 +353,15 @@ def create_app(
                 raise HTTPException(
                     status_code=429, detail="This chat is full. Start a new chat to keep going."
                 )
-            if not count_question(settings.demo_daily_question_limit):
+            try:
+                allowed = count_question(settings.demo_daily_question_limit)
+            except Exception:
+                log.exception("question counter failed")
+                raise HTTPException(
+                    status_code=503,
+                    detail="The assistant couldn't answer just now. Please try again.",
+                ) from None
+            if not allowed:
                 raise HTTPException(
                     status_code=429,
                     detail="The demo has reached its question limit for today. Try tomorrow.",

@@ -232,3 +232,14 @@ def test_wrong_passwords_block_that_address_for_a_while():
     assert blocked.status_code == 429
     assert "too many wrong passwords" in blocked.text.lower()
     assert sign_in(client, "sunny", "8.8.8.8").status_code == 303  # other addresses still work
+
+
+def test_database_trouble_while_counting_gives_a_friendly_message():
+    def broken(limit):
+        raise RuntimeError("pool initialization incomplete")
+
+    client, agent = make(counter=broken)
+    response = ask(client, "hi")
+    assert response.status_code == 503
+    assert "try again" in response.json()["detail"].lower()
+    assert agent.histories == []
