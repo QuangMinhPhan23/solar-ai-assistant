@@ -29,6 +29,7 @@ from markdown_it import MarkdownIt
 from pydantic import BaseModel, Field
 
 from app.agent import AgentResult, run_agent
+from app.charts import Chart, chart_for
 from app.config import Settings, get_settings
 from app.database import fetch_one
 
@@ -62,6 +63,7 @@ class ChatResponse(BaseModel):
     answer_html: str
     tools_used: list[str] = Field(description="Tool names in call order, without repeats.")
     suggestions: list[str] = Field(description="Follow-up questions, shown as buttons.")
+    chart: Chart | None = Field(default=None, description="Bar chart of the breakdown, if any.")
     turns_left: int
 
 
@@ -313,6 +315,7 @@ def create_app(
                 answer_html=markdown.render(body),
                 tools_used=tools_used(result),
                 suggestions=suggestions,
+                chart=chart_for(result),
                 turns_left=settings.demo_session_turn_limit - session.turns,
             )
         finally:

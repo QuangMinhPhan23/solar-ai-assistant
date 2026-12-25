@@ -1,5 +1,7 @@
 """The web demo: password, limits, safe rendering and chat history. The agent is faked."""
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
@@ -188,3 +190,26 @@ def test_daily_count_lives_in_the_database_and_survives_a_restart(db_schema):
     assert database_question_counter(2) is False  # a new app process sees the same count
     client, _ = make(counter=database_question_counter, demo_daily_question_limit=2)
     assert ask(client, "one more").status_code == 429
+
+
+def test_chat_returns_a_chart_when_a_tool_gave_a_breakdown():
+    output = {
+        "aggregation": "monthly",
+        "breakdown": [
+            {"period": "2024-01", "energy_kwh": 1, "meter_delta_kwh": 10},
+            {"period": "2024-02", "energy_kwh": 2, "meter_delta_kwh": 20},
+        ],
+    }
+
+    class ChartAgent(FakeAgent):
+        def __call__(self, history):
+            result = super().__call__(history)
+            result.tool_calls = [ToolCallRecord("energy", "{}", json.dumps(output))]
+            return result
+
+    client, _ = make(ChartAgent())
+    chart = ask(client, "2024 energy?").json()["chart"]
+    assert chart["labels"] == ["Jan 2024", "Feb 2024"]
+    assert chart["values"] == [10, 20]
+    client, _ = make()
+    assert ask(client, "hi").json()["chart"] is None
