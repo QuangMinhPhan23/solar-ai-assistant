@@ -73,16 +73,6 @@ def test_history_carries_over_within_a_chat_only():
     assert len(agent.histories[2]) == 1
 
 
-def test_password_is_required_when_set():
-    client, _ = make(demo_password=SecretStr("sunny"))
-    assert client.get("/").status_code == 401
-    assert ask(client, "hi").status_code == 401
-    assert ask(client, "hi", auth=("x", "wrong")).status_code == 401
-    assert ask(client, "hi", auth=("anyone", "sunny")).status_code == 200
-    assert client.get("/", auth=("anyone", "sunny")).status_code == 200
-    assert client.get("/healthz").status_code == 200
-
-
 def test_daily_limit_and_chat_limit():
     client, _ = make(demo_daily_question_limit=2)
     assert ask(client, "one").status_code == 200
@@ -144,16 +134,6 @@ def test_chat_returns_suggestions_as_their_own_list():
     assert "Best month" not in body["answer_html"]
 
 
-def test_wrong_passwords_block_that_address_for_a_while():
-    client, _ = make(demo_password=SecretStr("sunny"))
-    for _ in range(LoginThrottle.MAX_FAILURES):
-        assert ask(client, "hi", auth=("x", "guess")).status_code == 401
-    blocked = ask(client, "hi", auth=("x", "sunny"))
-    assert blocked.status_code == 429
-    assert "wrong password" in blocked.json()["detail"].lower()
-    assert client.get("/", auth=("x", "sunny")).status_code == 429
-
-
 def test_throttle_counts_per_address_and_forgets_after_the_window():
     now = [1000.0]
     throttle = LoginThrottle(clock=lambda: now[0])
@@ -163,24 +143,6 @@ def test_throttle_counts_per_address_and_forgets_after_the_window():
     assert not throttle.is_blocked("2.2.2.2")
     now[0] += LoginThrottle.WINDOW_SECONDS + 1
     assert not throttle.is_blocked("1.1.1.1")
-
-
-def test_fly_client_ip_header_is_used_for_the_address():
-    client, _ = make(demo_password=SecretStr("sunny"))
-    for _ in range(LoginThrottle.MAX_FAILURES):
-        client.post(
-            "/api/chat",
-            json={"question": "hi"},
-            auth=("x", "guess"),
-            headers={"Fly-Client-IP": "9.9.9.9"},
-        )
-    other = client.post(
-        "/api/chat",
-        json={"question": "hi"},
-        auth=("x", "sunny"),
-        headers={"Fly-Client-IP": "8.8.8.8"},
-    )
-    assert other.status_code == 200
 
 
 @pytest.mark.db
@@ -213,3 +175,60 @@ def test_chat_returns_a_chart_when_a_tool_gave_a_breakdown():
     assert chart["values"] == [10, 20]
     client, _ = make()
     assert ask(client, "hi").json()["chart"] is None
+
+
+def sign_in(client, password, address=None):
+    headers = {"Fly-Client-IP": address} if address else {}
+    return client.post(
+        "/login", data={"password": password}, headers=headers, follow_redirects=False
+    )
+
+
+def test_sign_in_page_replaces_the_browser_popup():
+    client, _ = make(demo_password=SecretStr("sunny"))
+    page = client.get("/", follow_redirects=False)
+    assert page.status_code == 303 and page.headers["location"] == "/login"
+    assert "www-authenticate" not in page.headers
+    login = client.get("/login")
+    assert login.status_code == 200 and 'type="password"' in login.text
+    assert ask(client, "hi").status_code == 401
+    assert client.get("/healthz").status_code == 200
+
+
+def test_right_password_signs_in_with_a_safe_cookie():
+    client, _ = make(demo_password=SecretStr("sunny"))
+    response = sign_in(client, "sunny")
+    assert response.status_code == 303 and response.headers["location"] == "/"
+    cookie = response.headers["set-cookie"].lower()
+    assert "httponly" in cookie and "samesite=strict" in cookie
+    assert client.get("/", follow_redirects=False).status_code == 200
+    assert ask(client, "hi").status_code == 200
+    client.post("/logout", follow_redirects=False)
+    assert ask(client, "hi").status_code == 401
+
+
+def test_wrong_password_shows_a_message_and_forged_cookies_fail():
+    client, _ = make(demo_password=SecretStr("sunny"))
+    response = sign_in(client, "guess")
+    assert response.status_code == 401 and "wrong password" in response.text.lower()
+    client.cookies.set("session", "9999999999.forged")
+    assert ask(client, "hi").status_code == 401
+
+
+def test_changing_the_password_signs_everyone_out():
+    first, _ = make(demo_password=SecretStr("sunny"))
+    sign_in(first, "sunny")
+    cookie = first.cookies.get("session")
+    second, _ = make(demo_password=SecretStr("rainy"))
+    second.cookies.set("session", cookie)
+    assert ask(second, "hi").status_code == 401
+
+
+def test_wrong_passwords_block_that_address_for_a_while():
+    client, _ = make(demo_password=SecretStr("sunny"))
+    for _ in range(LoginThrottle.MAX_FAILURES):
+        assert sign_in(client, "guess", "9.9.9.9").status_code == 401
+    blocked = sign_in(client, "sunny", "9.9.9.9")
+    assert blocked.status_code == 429
+    assert "too many wrong passwords" in blocked.text.lower()
+    assert sign_in(client, "sunny", "8.8.8.8").status_code == 303  # other addresses still work

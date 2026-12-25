@@ -9,6 +9,8 @@ across all visitors and a per-chat limit cap what the demo can spend.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
 import re
 import secrets
@@ -19,11 +21,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Any
+from urllib.parse import parse_qs
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
-from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from markdown_it import MarkdownIt
 from pydantic import BaseModel, Field
@@ -38,7 +40,8 @@ log = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 MAX_SESSIONS = 500
 SESSION_IDLE_SECONDS = 2 * 60 * 60
-BASIC_AUTH = HTTPBasic(auto_error=False)
+SESSION_COOKIE = "session"
+SESSION_SECONDS = 7 * 24 * 60 * 60
 
 # Raw HTML in an answer is shown as text, never run. Tables are on, as answers use them.
 markdown = MarkdownIt("commonmark", {"html": False}).enable("table")
@@ -223,6 +226,40 @@ def client_address(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+# ---------------------------------------------------------------- sign in
+
+
+def signing_key(settings: Settings) -> bytes:
+    """Cookies are signed with a key made from the password, so a new password signs everyone
+    out."""
+    password = settings.demo_password.get_secret_value() if settings.demo_password else ""
+    return hashlib.sha256(b"solar-session-v1:" + password.encode()).digest()
+
+
+def make_session_token(key: bytes, now: float) -> str:
+    expiry = str(int(now) + SESSION_SECONDS)
+    return f"{expiry}.{hmac.new(key, expiry.encode(), hashlib.sha256).hexdigest()}"
+
+
+def session_token_valid(key: bytes, token: str, now: float) -> bool:
+    expiry, _, signature = token.partition(".")
+    if not expiry.isdigit():
+        return False
+    expected = hmac.new(key, expiry.encode(), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(signature, expected) and int(expiry) > now
+
+
+def is_https(request: Request) -> bool:
+    return request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+
+
+def login_html(message: str = "", status_code: int = 200) -> HTMLResponse:
+    """The sign-in page. message is one of this module's fixed strings, never user input."""
+    page = (STATIC_DIR / "login.html").read_text(encoding="utf-8")
+    note = f'<p class="error" role="alert">{message}</p>' if message else ""
+    return HTMLResponse(page.replace("<!--message-->", note), status_code=status_code)
+
+
 def create_app(
     settings: Settings | None = None,
     answer: Callable[[list[dict[str, Any]]], AgentResult] = run_agent,
@@ -235,30 +272,15 @@ def create_app(
     throttle = LoginThrottle()
     app = FastAPI(title="Solar AI Assistant", docs_url=None, redoc_url=None, openapi_url=None)
 
-    def require_password(
-        request: Request,
-        credentials: Annotated[HTTPBasicCredentials | None, Depends(BASIC_AUTH)],
-    ) -> None:
+    def signed_in(request: Request) -> bool:
         if settings.demo_password is None:
-            return
-        address = client_address(request)
-        if throttle.is_blocked(address):
-            raise HTTPException(
-                status_code=429,
-                detail="Too many wrong passwords. Try again in 15 minutes.",
-            )
-        expected = settings.demo_password.get_secret_value().encode()
-        given = (credentials.password if credentials else "").encode()
-        if secrets.compare_digest(given, expected):
-            throttle.clear(address)
-            return
-        if credentials is not None:  # a browser's first visit sends no password: not a guess
-            throttle.record_failure(address)
-        raise HTTPException(
-            status_code=401,
-            detail="Password required.",
-            headers={"WWW-Authenticate": 'Basic realm="Solar AI Assistant"'},
-        )
+            return True
+        token = request.cookies.get(SESSION_COOKIE, "")
+        return session_token_valid(signing_key(settings), token, time.time())
+
+    def require_sign_in(request: Request) -> None:
+        if not signed_in(request):
+            raise HTTPException(status_code=401, detail="Please sign in again.")
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next: Callable) -> Any:
@@ -270,11 +292,50 @@ def create_app(
     def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.get("/", dependencies=[Depends(require_password)], include_in_schema=False)
-    def index() -> FileResponse:
+    @app.get("/", include_in_schema=False, response_model=None)
+    def index(request: Request) -> FileResponse | RedirectResponse:
+        if not signed_in(request):
+            return RedirectResponse("/login", status_code=303)
         return FileResponse(STATIC_DIR / "index.html")
 
-    @app.post("/api/chat", dependencies=[Depends(require_password)])
+    @app.get("/login", include_in_schema=False, response_model=None)
+    def login_page(request: Request) -> HTMLResponse | RedirectResponse:
+        if settings.demo_password is None or signed_in(request):
+            return RedirectResponse("/", status_code=303)
+        return login_html()
+
+    @app.post("/login", include_in_schema=False, response_model=None)
+    async def login(request: Request) -> HTMLResponse | RedirectResponse:
+        if settings.demo_password is None:
+            return RedirectResponse("/", status_code=303)
+        address = client_address(request)
+        if throttle.is_blocked(address):
+            return login_html("Too many wrong passwords. Try again in 15 minutes.", 429)
+        form = parse_qs((await request.body())[:4096].decode("utf-8", "replace"))
+        given = (form.get("password") or [""])[0].encode()
+        expected = settings.demo_password.get_secret_value().encode()
+        if not secrets.compare_digest(given, expected):
+            throttle.record_failure(address)
+            return login_html("Wrong password. Please try again.", 401)
+        throttle.clear(address)
+        response = RedirectResponse("/", status_code=303)
+        response.set_cookie(
+            SESSION_COOKIE,
+            make_session_token(signing_key(settings), time.time()),
+            max_age=SESSION_SECONDS,
+            httponly=True,
+            samesite="strict",
+            secure=is_https(request),
+        )
+        return response
+
+    @app.post("/logout", include_in_schema=False)
+    def logout() -> RedirectResponse:
+        response = RedirectResponse("/login", status_code=303)
+        response.delete_cookie(SESSION_COOKIE)
+        return response
+
+    @app.post("/api/chat", dependencies=[Depends(require_sign_in)])
     def chat(request: ChatRequest) -> ChatResponse:
         question = request.question.strip()
         if not question:

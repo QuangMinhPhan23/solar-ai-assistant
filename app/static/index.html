@@ -16,12 +16,15 @@
         <p class="sub">Desert Gardens, Yulara NT &middot; 1,058.4 kW &middot; data from 1 Jan 2024 to 23 Aug 2025</p>
       </div>
     </div>
-    <button id="new-chat" type="button" class="ghost">New chat</button>
+    <div class="header-actions">
+      <button id="new-chat" type="button" class="ghost">New chat</button>
+      <form method="post" action="/logout"><button type="submit" class="ghost">Sign out</button></form>
+    </div>
   </header>
 
   <main id="chat" aria-live="polite">
     <section id="welcome">
-      <p>Ask about energy, performance, data quality or the plant itself. Every figure comes from the plant's 5-minute readings, with how complete the data was.</p>
+      <p>Ask about the plant's energy, performance or data. Every answer comes from the plant's recorded data.</p>
       <div class="examples">
         <button type="button">How much energy did the plant make in 2024, month by month?</button>
         <button type="button">What was the best production day in 2024?</button>

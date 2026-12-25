@@ -132,7 +132,7 @@ code { font-size: 0.9em; }
 }
 @keyframes pulse { 50% { opacity: 0.25; } }
 
-form {
+form#ask {
   position: fixed; bottom: 2rem; left: 50%; transform: translateX(-50%);
   width: min(820px, calc(100% - 2rem));
   display: flex; gap: 0.5rem; align-items: flex-end;
@@ -161,4 +161,29 @@ button.ghost {
 
 .visually-hidden {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
+
+/* Sign-in page */
+.login-body { justify-content: center; align-items: center; padding: 1.5rem; }
+.login {
+  flex: 0 0 auto; width: 100%; max-width: 380px; background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 1.6rem; box-shadow: 0 6px 24px rgb(0 0 0 / 0.06);
+}
+.login form { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 1.4rem; }
+.login label { font-size: 0.85rem; color: var(--muted); }
+.login input {
+  font: inherit; padding: 0.6rem 0.75rem; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--bg); color: var(--ink);
+}
+.login input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.login button {
+  margin-top: 0.4rem; border: 0; border-radius: 10px; padding: 0.65rem; cursor: pointer;
+  background: var(--accent); color: var(--accent-ink); font: inherit; font-weight: 600;
+}
+.login .error { margin: 0; color: #b3261e; font-size: 0.85rem; }
+.login .foot { position: static; margin-top: 1.2rem; text-align: left; }
+.header-actions { display: flex; gap: 0.5rem; }
+.header-actions form { margin: 0; }
+@media (prefers-color-scheme: dark) {
+  .login .error { color: #f2b8b5; }
 }

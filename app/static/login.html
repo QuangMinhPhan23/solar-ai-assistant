@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · Solar AI Assistant</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="login-body">
+  <main class="login">
+    <div class="brand">
+      <span class="sun" aria-hidden="true"></span>
+      <div>
+        <h1>Solar AI Assistant</h1>
+        <p class="sub">Desert Gardens, Yulara NT</p>
+      </div>
+    </div>
+    <form method="post" action="/login">
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+      <!--message-->
+      <button type="submit">Sign in</button>
+    </form>
+    <p class="foot">Ask about the plant's energy, performance and data. Data: <a href="https://dkasolarcentre.com.au/" rel="noopener">DKA Solar Centre</a>.</p>
+  </main>
+</body>
+</html>

@@ -228,6 +228,10 @@ async function ask(question) {
     const data = await response.json().catch(() => ({}));
     clearInterval(tick);
     waiting.parentElement.remove();
+    if (response.status === 401) {
+      window.location.href = "/login";
+      return;
+    }
     if (!response.ok) {
       addMessage("bot error", data.detail || "Something went wrong. Please try again.", false);
       return;
