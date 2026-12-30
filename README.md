@@ -52,23 +52,20 @@ cp .env.example .env
 
 In `.env`, add your `ANTHROPIC_API_KEY`, and set `LANGFUSE_NEXTAUTH_SECRET` and `LANGFUSE_SALT` to random strings (`openssl rand -hex 32`).
 
-The project comes set up for an example plant: the Desert Gardens array near Uluru, using free data from the [DKA Solar Centre](https://dkasolarcentre.com.au/download). Save its CSV as `data/5-Site_DG-PV1-DB-DG-M1A.csv`, then:
+The project comes set up for an example plant: the Desert Gardens array near Uluru, using free data from the [DKA Solar Centre](https://dkasolarcentre.com.au/download). Save its CSV as `data/readings.csv`, then:
 
 ```sh
 docker compose up -d
-python -m app.load_data --csv data/5-Site_DG-PV1-DB-DG-M1A.csv
+python -m app.load_data
 python -m app.retrieval.ingest
 uvicorn app.web:app --port 8000
 ```
 
 Open http://127.0.0.1:8000 and start asking. Or chat in the terminal with `python -m app.agent`.
 
-## Using your own plant
+## Plant settings
 
-1. Set the plant's size and panel details in `app/config.py`.
-2. Load its readings. `app/load_data.py` reads the DKA format; other formats need their columns mapped to the same table.
-3. Put the plant's documents in `docs/` and run `python -m app.retrieval.ingest`.
-4. Update the plant name in the assistant's instructions (`app/agent.py`) and on the page (`app/static`).
+Everything about the plant lives in one place, `app/config.py`: its name, location, size, panel details, data source and the path of its readings file. Any of these can be overridden in `.env`, for example `PLANT_NAME=...`. The rest of the code doesn't name the plant.
 
 ## Putting it online
 

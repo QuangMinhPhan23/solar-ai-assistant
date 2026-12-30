@@ -20,12 +20,13 @@ from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from html import escape
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from markdown_it import MarkdownIt
 from pydantic import BaseModel, Field
@@ -34,10 +35,12 @@ from app.agent import AgentResult, run_agent
 from app.charts import Chart, chart_for
 from app.config import Settings, get_settings
 from app.database import fetch_one
+from app.tools.common import get_data_range
 
 log = logging.getLogger(__name__)
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
 MAX_SESSIONS = 500
 SESSION_IDLE_SECONDS = 2 * 60 * 60
 SESSION_COOKIE = "session"
@@ -253,9 +256,50 @@ def is_https(request: Request) -> bool:
     return request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
 
 
-def login_html(message: str = "", status_code: int = 200) -> HTMLResponse:
+def data_period() -> str:
+    """'data from 1 Jan 2024 to 23 Aug 2025', or "" when the database can't be reached."""
+    try:
+        data = get_data_range()
+    except Exception:
+        log.warning("data range unavailable for the page header")
+        return ""
+    if data is None:
+        return ""
+    return f"data from {data.first_ts:%-d %b %Y} to {data.last_ts:%-d %b %Y}"
+
+
+def render(template: str, settings: Settings, **html: str) -> str:
+    """A page from app/templates with the plant's details filled in (escaped).
+
+    html holds extra pieces that are already HTML, built in this module.
+    """
+    place = f"{settings.plant_name}, {settings.plant_short_location}"
+    values = {
+        "plant_line": escape(place),
+        "source_link": (
+            f'<a href="{escape(settings.data_source_url)}" rel="noopener">'
+            f"{escape(settings.data_source_name)}</a>"
+        ),
+        **html,
+    }
+    page = (TEMPLATE_DIR / template).read_text(encoding="utf-8")
+    for key, value in values.items():
+        page = page.replace("{{" + key + "}}", value)
+    return page
+
+
+def index_html(settings: Settings, period: str) -> HTMLResponse:
+    parts = [f"{settings.plant_name}, {settings.plant_short_location}"]
+    parts.append(f"{settings.dc_capacity_kwp:,} kW")
+    if period:
+        parts.append(period)
+    line = " &middot; ".join(escape(part) for part in parts)
+    return HTMLResponse(render("index.html", settings, plant_line=line))
+
+
+def login_html(settings: Settings, message: str = "", status_code: int = 200) -> HTMLResponse:
     """The sign-in page. message is one of this module's fixed strings, never user input."""
-    page = (STATIC_DIR / "login.html").read_text(encoding="utf-8")
+    page = render("login.html", settings)
     note = f'<p class="error" role="alert">{message}</p>' if message else ""
     return HTMLResponse(page.replace("<!--message-->", note), status_code=status_code)
 
@@ -264,6 +308,7 @@ def create_app(
     settings: Settings | None = None,
     answer: Callable[[list[dict[str, Any]]], AgentResult] = run_agent,
     count_question: Callable[[int], bool] = database_question_counter,
+    period: Callable[[], str] = data_period,
 ) -> FastAPI:
     """The web app. answer(history) runs the agent and count_question(limit) counts one
     question against the daily limit; tests pass fakes for both."""
@@ -293,16 +338,16 @@ def create_app(
         return {"status": "ok"}
 
     @app.get("/", include_in_schema=False, response_model=None)
-    def index(request: Request) -> FileResponse | RedirectResponse:
+    def index(request: Request) -> HTMLResponse | RedirectResponse:
         if not signed_in(request):
             return RedirectResponse("/login", status_code=303)
-        return FileResponse(STATIC_DIR / "index.html")
+        return index_html(settings, period())
 
     @app.get("/login", include_in_schema=False, response_model=None)
     def login_page(request: Request) -> HTMLResponse | RedirectResponse:
         if settings.demo_password is None or signed_in(request):
             return RedirectResponse("/", status_code=303)
-        return login_html()
+        return login_html(settings)
 
     @app.post("/login", include_in_schema=False, response_model=None)
     async def login(request: Request) -> HTMLResponse | RedirectResponse:
@@ -310,13 +355,13 @@ def create_app(
             return RedirectResponse("/", status_code=303)
         address = client_address(request)
         if throttle.is_blocked(address):
-            return login_html("Too many wrong passwords. Try again in 15 minutes.", 429)
+            return login_html(settings, "Too many wrong passwords. Try again in 15 minutes.", 429)
         form = parse_qs((await request.body())[:4096].decode("utf-8", "replace"))
         given = (form.get("password") or [""])[0].encode()
         expected = settings.demo_password.get_secret_value().encode()
         if not secrets.compare_digest(given, expected):
             throttle.record_failure(address)
-            return login_html("Wrong password. Please try again.", 401)
+            return login_html(settings, "Wrong password. Please try again.", 401)
         throttle.clear(address)
         response = RedirectResponse("/", status_code=303)
         response.set_cookie(

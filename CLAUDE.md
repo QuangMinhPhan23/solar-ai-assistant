@@ -1,6 +1,6 @@
 # Solar Operations AI Assistant
 
-Chat assistant for the DKASC Desert Gardens PV system (Yulara, 1,058.4 kWp poly-Si, fixed tilt).
+Chat assistant for one solar PV plant. The plant's name, details, data source and constants live in `app/config.py`; nothing else should name the plant (the example is DKASC Desert Gardens, Yulara, 1,058.4 kWp).
 PostgreSQL + pgvector holds raw 5-minute readings and document chunks; six tools query it;
 a plain Claude Messages API tool-calling loop (`app/agent.py`, Claude Opus 5.5) sits on top.
 Embeddings are local (fastembed, `BAAI/bge-small-en-v1.5`, 384 dimensions): no OpenAI anywhere.
@@ -12,7 +12,7 @@ docker compose up -d                    # postgres (pgvector) on 5432, Langfuse 
 source .venv/bin/activate               # Python 3.13; deps: pip install -r requirements-dev.txt
 cp .env.example .env                    # optional: ANTHROPIC_API_KEY, Langfuse keys
 ant auth login                          # or set ANTHROPIC_API_KEY; billed to a Console org
-python -m app.load_data --csv data/5-Site_DG-PV1-DB-DG-M1A.csv   # scope 2024-01-01..2025-08-31; --all for 2016 on
+python -m app.load_data   # reads data/readings.csv; scope 2024-01-01..2025-08-31; --all for 2016 on
 python -m app.retrieval.ingest          # embeds docs/*.md locally (first run downloads ~70 MB)
 python -m app.agent "What was the PR in January 2024?"           # no argument: interactive chat
 ```

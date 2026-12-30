@@ -1,6 +1,9 @@
-"""Load the DKASC CSV into solar_readings, untouched.
+"""Load the plant's readings CSV into solar_readings, untouched.
 
-    python -m app.load_data --csv data/5-Site_DG-PV1-DB-DG-M1A.csv [--all]
+    python -m app.load_data [--csv data/readings.csv] [--all]
+
+The file must have the DKA Solar Centre column layout (checked against the header). The path
+defaults to readings_csv in app/config.py.
 
 The file is streamed into a temporary staging table with COPY (empty fields become NULL), then
 copied into solar_readings in file order. By default only the question scope (2024-01-01 to
@@ -166,11 +169,13 @@ def load_csv(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--csv", required=True, type=Path, help="path to the DKASC CSV")
+    parser.add_argument(
+        "--csv", type=Path, default=None, help="readings CSV (default: readings_csv setting)"
+    )
     parser.add_argument("--all", action="store_true", help="load every row, not only the scope")
     args = parser.parse_args(argv)
 
-    report = load_csv(args.csv, load_all=args.all)
+    report = load_csv(args.csv or get_settings().readings_csv, load_all=args.all)
     print(f"rows loaded:          {report.row_count:,}")
     print(f"first timestamp:      {report.first_ts}")
     print(f"last timestamp:       {report.last_ts}")

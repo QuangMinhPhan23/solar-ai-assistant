@@ -3,8 +3,8 @@
     PR_temp = SUM(P_AC * dt) / SUM(P_STC * G_POA / G_ref * dt * (1 + gamma * (T_cell - 25))) * 100
 
 P_AC is active_power (kW), G_POA is pyranometer_1 (plane-of-array irradiance, W/m2), T_cell is
-temperature_probe_1 (module temperature, degrees C), dt is 5/60 h, P_STC is 1,058.4 kW,
-G_ref is 1,000 W/m2 and gamma is -0.004 per degree C. Numerator and denominator are summed over
+temperature_probe_1 (module temperature, degrees C), dt is 5/60 h, and P_STC (DC capacity),
+G_ref and gamma come from app/config.py. Numerator and denominator are summed over
 the same rows: power not null and >= 0, POA between 10 and 1,500 W/m2 (daylight, and below the
 physical limit, which also drops the 99999.9 sentinel), and module temperature not null.
 Duplicate timestamps are counted once. GHI is never used: it is stuck at a sentinel for weeks.
@@ -97,7 +97,7 @@ class PerformanceRatioOutput(BaseModel):
     breakdown: list[PerformanceRatioRow] | None = None
     rankings: list[Ranking] | None = Field(default=None, description=RANKINGS_DESCRIPTION)
     method: str = (
-        "PR = SUM(P_AC*dt) / SUM(1058.4 kW * POA/1000 * dt * (1 - 0.004*(T_module - 25))) * 100 "
+        "PR = SUM(P_AC*dt) / SUM(P_STC * POA/1000 * dt * (1 + gamma*(T_module - 25))) * 100 "
         "on rows with power >= 0, 10 <= POA <= 1500 W/m2 and module temperature present."
     )
 

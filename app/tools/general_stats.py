@@ -106,7 +106,7 @@ class GeneralStatsOutput(BaseModel):
     end_date: str
     peak_power_kw: float
     peak_power_timestamp: datetime = Field(description="Local site time.")
-    peak_power_pct_of_dc: float = Field(description="Peak power / 1,058.4 kWp * 100.")
+    peak_power_pct_of_dc: float = Field(description="Peak power / DC capacity (kWp) * 100.")
     energy_kwh: float
     mean_daily_energy_kwh: float = Field(description="energy_kwh / days_with_power.")
     days_with_power: int = Field(description="Denominator of mean_daily_energy_kwh.")

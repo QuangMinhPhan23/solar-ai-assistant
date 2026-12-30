@@ -1,7 +1,7 @@
 """Tool results on the real CSV, against an independent pandas calculation.
 
 Needs the scope loaded into the public schema:
-    python -m app.load_data --csv data/5-Site_DG-PV1-DB-DG-M1A.csv
+    python -m app.load_data
 """
 
 from __future__ import annotations
@@ -11,12 +11,13 @@ from pathlib import Path
 
 import pytest
 
+from app.config import get_settings
 from app.tools import data_quality, energy, general_stats, performance_ratio, specific_yield
 from app.tools.common import get_data_range
 
 pytestmark = pytest.mark.data
 
-CSV = Path(__file__).resolve().parent.parent / "data" / "5-Site_DG-PV1-DB-DG-M1A.csv"
+CSV = Path(__file__).resolve().parent.parent / get_settings().readings_csv
 JAN = {"start_date": "2024-01-01", "end_date": "2024-01-31"}
 TOLERANCE = 0.005  # 0.5%
 

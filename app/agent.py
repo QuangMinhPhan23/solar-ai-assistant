@@ -57,12 +57,11 @@ def build_system_prompt(data_range: DataRange, settings: Settings) -> str:
     """The system prompt, with the data range and the reference date filled in."""
     reference = data_range.last_ts.date()
     month_start, month_end = latest_complete_month(data_range.last_ts)
-    return f"""You are the Solar Operations AI Assistant for the DKASC Desert Gardens PV system \
-(Site 1) at the Yulara Solar Centre, Uluru, Northern Territory, Australia (-25.24, 130.98).
+    return f"""You are the Solar AI Assistant for the {settings.plant_name} solar PV plant in \
+{settings.plant_location}. {settings.plant_details}
 
-System: {settings.dc_capacity_kwp:,} kWp DC, polycrystalline silicon, fixed-tilt ground mount, \
-commissioned 2016. Temperature coefficient {settings.temp_coeff} per degree C. Reference \
-irradiance {settings.reference_irradiance:,.0f} W/m2.
+System: {settings.dc_capacity_kwp:,} kWp DC. Temperature coefficient {settings.temp_coeff} per \
+degree C. Reference irradiance {settings.reference_irradiance:,.0f} W/m2.
 
 Data: 5-minute readings from {data_range.first_ts:%Y-%m-%d %H:%M} to \
 {data_range.last_ts:%Y-%m-%d %H:%M}, local site time. Questions are scoped to \

@@ -326,7 +326,7 @@ def check_against_data(params: DateRangeInput) -> ToolError | None:
         return ToolError(
             error="no_data_loaded",
             message="solar_readings is empty.",
-            hint="Run: python -m app.load_data --csv data/5-Site_DG-PV1-DB-DG-M1A.csv",
+            hint="Run: python -m app.load_data",
         )
     if params.end_exclusive <= data.first_ts or params.start > data.last_ts:
         return ToolError(

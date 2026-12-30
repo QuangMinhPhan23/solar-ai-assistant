@@ -1,7 +1,7 @@
 [project]
 name = "solar-ai-assistant"
 version = "0.1.0"
-description = "Solar Operations AI Assistant for the DKASC Desert Gardens PV system"
+description = "Chat assistant for a solar plant's data: plain-English answers with charts"
 requires-python = ">=3.12"
 
 [tool.ruff]

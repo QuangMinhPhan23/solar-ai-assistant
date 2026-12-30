@@ -36,7 +36,8 @@ def make(agent=None, counter=None, **overrides):
     settings = Settings(_env_file=None, **overrides)
     agent = agent or FakeAgent()
     counter = counter or MemoryQuestionCounter()
-    return TestClient(create_app(settings, answer=agent, count_question=counter)), agent
+    app = create_app(settings, answer=agent, count_question=counter, period=lambda: "")
+    return TestClient(app), agent
 
 
 def ask(client, question, session_id=None, auth=None):
@@ -243,3 +244,26 @@ def test_database_trouble_while_counting_gives_a_friendly_message():
     assert response.status_code == 503
     assert "try again" in response.json()["detail"].lower()
     assert agent.histories == []
+
+
+def test_pages_show_the_plant_from_the_settings():
+    client, _ = make(
+        demo_password=SecretStr("sunny"),
+        plant_name="Test Farm",
+        plant_short_location="Alice Springs NT",
+        data_source_name="Test Source",
+        data_source_url="https://example.org/",
+    )
+    login = client.get("/login").text
+    assert "Test Farm, Alice Springs NT" in login and "Desert Gardens" not in login
+    assert '<a href="https://example.org/" rel="noopener">Test Source</a>' in login
+    sign_in(client, "sunny")
+    page = client.get("/").text
+    assert "Test Farm, Alice Springs NT" in page and "{{" not in page
+    assert client.get("/static/index.html").status_code == 404  # templates are not static files
+
+
+def test_plant_text_is_escaped_in_the_pages():
+    client, _ = make(plant_name="<b>A&B</b>")
+    page = client.get("/").text
+    assert "&lt;b&gt;A&amp;B&lt;/b&gt;" in page

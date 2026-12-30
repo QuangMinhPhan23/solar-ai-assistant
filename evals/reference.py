@@ -12,8 +12,10 @@ from pathlib import Path
 
 import pandas as pd
 
-CSV = Path(__file__).resolve().parent.parent / "data" / "5-Site_DG-PV1-DB-DG-M1A.csv"
-DC_CAPACITY_KWP = 1058.4
+from app.config import get_settings
+
+CSV = Path(__file__).resolve().parent.parent / get_settings().readings_csv
+DC_CAPACITY_KWP = get_settings().dc_capacity_kwp
 TEMP_COEFF = -0.004
 INTERVAL_HOURS = 5 / 60
 SLOTS_PER_DAY = 288

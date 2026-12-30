@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import SecretStr
@@ -33,7 +34,19 @@ class Settings(BaseSettings):
     embedding_dimensions: int = 384
     embedding_cache_dir: str = ".cache/fastembed"  # model files, about 70 MB, gitignored
 
-    # System constants (from the assignment spec)
+    # The plant. Everything that names or describes it is here; the code stays generic.
+    plant_name: str = "Desert Gardens"
+    plant_location: str = "Yulara, Northern Territory, Australia"
+    plant_short_location: str = "Yulara NT"
+    plant_details: str = (
+        "Site 1 of the DKASC Yulara Solar Centre, near Uluru (-25.24, 130.98). Polycrystalline "
+        "silicon, fixed-tilt ground mount, commissioned 2016."
+    )
+    data_source_name: str = "DKA Solar Centre"
+    data_source_url: str = "https://dkasolarcentre.com.au/"
+    readings_csv: Path = Path("data/readings.csv")  # python -m app.load_data reads this
+
+    # Plant constants
     dc_capacity_kwp: float = 1058.4  # P_STC, kWp
     temp_coeff: float = -0.004  # gamma, per degree C (poly-Si)
     reference_irradiance: float = 1000.0  # G_ref, W/m2

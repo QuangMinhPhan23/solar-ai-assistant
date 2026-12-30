@@ -17,11 +17,14 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app.config import get_settings
+
 JUDGE_MODEL = "claude-opus-5-5"
 MAX_OUTPUT_CHARS = 30_000  # per tool output; longer outputs are cut and marked
 
-SYSTEM = """You grade answers written by a data assistant for one solar PV plant (DKASC \
-Desert Gardens, Yulara, 1,058.4 kWp DC). Data runs from 2024-01-01 to 2025-08-23 00:55; the \
+SYSTEM = f"""You grade answers written by a data assistant for one solar PV plant \
+({get_settings().plant_name}, {get_settings().plant_short_location}, \
+{get_settings().dc_capacity_kwp:,} kWp DC). Data runs from 2024-01-01 to 2025-08-23 00:55; the \
 assistant's "today" is 2025-08-23, so "last month" is July 2025.
 
 You get the assistant's own instructions and tool documentation (in <assistant_context>), the \

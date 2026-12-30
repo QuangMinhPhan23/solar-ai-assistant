@@ -1,8 +1,9 @@
 """Function 2: specific yield, kWh/kWp.
 
 specific_yield = energy_kwh / dc_capacity_kwp, with energy_kwh exactly as in the energy tool
-(sum of 5-minute power, power not null and >= 0) and dc_capacity_kwp = 1,058.4. The same ratio
-on the cumulative meter delta is returned as a cross-check that is not affected by data gaps.
+(sum of 5-minute power, power not null and >= 0) and dc_capacity_kwp from app/config.py. The
+same ratio on the cumulative meter delta is returned as a cross-check that is not affected by
+data gaps.
 """
 
 from __future__ import annotations
@@ -50,8 +51,8 @@ class SpecificYieldOutput(BaseModel):
     breakdown: list[SpecificYieldRow] | None = None
     rankings: list[Ranking] | None = Field(default=None, description=RANKINGS_DESCRIPTION)
     method: str = (
-        "specific_yield = energy_kwh / 1058.4 kWp, energy from 5-minute power; coverage below "
-        "100% means an undercount; the meter-based yield is the cross-check."
+        "specific_yield = energy_kwh / DC capacity (kWp), energy from 5-minute power; coverage "
+        "below 100% means an undercount; the meter-based yield is the cross-check."
     )
 
 
@@ -102,7 +103,7 @@ def run(params: SpecificYieldInput) -> SpecificYieldOutput | ToolError:
 TOOL = ToolSpec(
     name="specific_yield",
     description=(
-        "Specific yield in kWh/kWp (energy divided by the 1,058.4 kWp DC capacity) for a date "
+        "Specific yield in kWh/kWp (energy divided by the plant's DC capacity) for a date "
         "range, optionally broken down hourly, daily, monthly or yearly. Energy is the sum of "
         "5-minute power; a meter-based yield and data coverage are included as cross-checks."
     ),

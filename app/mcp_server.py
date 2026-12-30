@@ -20,14 +20,19 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError as MCPToolError
 
 from app.agent import execute_tool_call, is_error_output
+from app.config import get_settings
 from app.tools.common import ToolSpec
 
-INSTRUCTIONS = (
-    "Tools for the DKASC Desert Gardens PV system (Yulara, 1,058.4 kWp), 5-minute data from "
-    "2024-01-01 to 2025-08-23. Every result carries data coverage: say how complete the data "
-    "was, and prefer the meter reading over the power sum when coverage is below 100%. For best "
-    "and worst periods, quote the rankings the tools return instead of sorting a breakdown."
-)
+
+def instructions() -> str:
+    settings = get_settings()
+    return (
+        f"Tools for the {settings.plant_name} solar PV plant ({settings.plant_location}, "
+        f"{settings.dc_capacity_kwp:,} kWp), 5-minute data. Every result carries data coverage: "
+        "say how complete the data was, and prefer the meter reading over the power sum when "
+        "coverage is below 100%. For best and worst periods, quote the rankings the tools "
+        "return instead of sorting a breakdown."
+    )
 
 
 def tool_function(spec: ToolSpec, tools: dict[str, ToolSpec]) -> Callable[..., str]:
@@ -63,7 +68,7 @@ def build_server(tools: dict[str, ToolSpec] | None = None) -> MCPServer:
         from app.tools.registry import TOOLS
 
         tools = TOOLS
-    server = MCPServer(name="solar-ai-assistant", instructions=INSTRUCTIONS)
+    server = MCPServer(name="solar-ai-assistant", instructions=instructions())
     for spec in tools.values():
         server.add_tool(tool_function(spec, tools), name=spec.name, description=spec.description)
     return server
