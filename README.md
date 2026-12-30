@@ -1,31 +1,41 @@
 # Solar AI Assistant
 
-Ask a solar power plant questions in plain English and get answers backed by its real data.
-
-It works on readings from the Desert Gardens array, a 1 MW solar plant near Uluru in Central Australia, logged every 5 minutes from January 2024 to August 2025.
+A chat assistant for solar plant owners. Ask about your plant in plain English and get a short answer with a chart, backed by the plant's own data.
 
 ```
-> What was the total energy production in January 2024?
+> How much energy did the plant make in 2024?
 
-For January 2024 (2024-01-01 to 2024-01-31), the plant produced about 89,490 kWh,
-based on the sum of its 5-minute power readings.
+The plant made 881,332 kWh of energy from 1 January to 31 December 2024.
+[bar chart: energy per month]
 
-That number is too low. Power readings cover only 80.9% of the 5-minute slots in
-the month (7,221 of 8,928), and the missing slots aren't filled in. The energy
-meter, which doesn't depend on those readings, went up by 103,197 kWh over the
-same period. That's the better estimate of actual production.
+Suggested questions:
+- Which month in 2024 produced the most energy?
+- How does 2025 so far compare with the same months in 2024?
 ```
 
-The AI never does the maths itself. It picks the right tool, the tool queries the database, and the AI explains the result, including how complete the data was.
+The AI never does the maths itself. It picks the right tool, the tool works out the number from the database, and the AI explains it in everyday words.
+
+**Live demo:** https://solar-ai-assistant.fly.dev (password protected, ask for access)
 
 ## What you can ask
 
-- Energy produced, by day, month or year
-- Energy per kW of panels (specific yield)
+- How much energy the plant made, by hour, day, month or year
+- Energy per kW of panels, to compare with other plants
 - Performance ratio: how much of the sunlight became electricity
-- Data quality: missing readings, faulty sensors, power at night
-- Peak power, sunlight, temperatures
-- Questions about the plant itself, from its documentation
+- Best and worst days or months
+- How complete the data is: gaps, faulty sensors, power at night
+- Peak power, sunlight and temperatures
+- Questions about the plant itself, answered from its documents
+
+## How it works
+
+- **Tools, not guesses.** Six tools turn questions into database queries. Every figure in an answer comes from one of them.
+- **Document search.** Plant documents are split into short passages and searched by meaning and by keyword.
+- **Web page.** A sign-in page, the chat, charts and follow-up question buttons.
+- **MCP server.** The same tools can be used from Claude Desktop, Claude Code or any MCP app.
+- **Tests.** 50 real questions are checked against figures worked out separately from the raw data.
+
+Built with Python, FastAPI, Postgres with pgvector, and the Claude API.
 
 ## Getting started
 
@@ -42,28 +52,35 @@ cp .env.example .env
 
 In `.env`, add your `ANTHROPIC_API_KEY`, and set `LANGFUSE_NEXTAUTH_SECRET` and `LANGFUSE_SALT` to random strings (`openssl rand -hex 32`).
 
-Download the Yulara Desert Gardens data from the [DKA Solar Centre](https://dkasolarcentre.com.au/download) and save it as `data/5-Site_DG-PV1-DB-DG-M1A.csv`. Then:
+The project comes set up for an example plant: the Desert Gardens array near Uluru, using free data from the [DKA Solar Centre](https://dkasolarcentre.com.au/download). Save its CSV as `data/5-Site_DG-PV1-DB-DG-M1A.csv`, then:
 
 ```sh
 docker compose up -d
 python -m app.load_data --csv data/5-Site_DG-PV1-DB-DG-M1A.csv
 python -m app.retrieval.ingest
-python -m app.agent "What was the PR in January 2024?"
-```
-
-Run `python -m app.agent` with no question to start a chat.
-
-## Web page
-
-```sh
 uvicorn app.web:app --port 8000
 ```
 
-Then open http://127.0.0.1:8000. To put it online, set `DEMO_PASSWORD` so visitors need a password. `DEMO_DAILY_QUESTION_LIMIT` (default 200) caps how many questions it answers a day. The `Dockerfile` builds the same server for hosting.
+Open http://127.0.0.1:8000 and start asking. Or chat in the terminal with `python -m app.agent`.
+
+## Using your own plant
+
+1. Set the plant's size and panel details in `app/config.py`.
+2. Load its readings. `app/load_data.py` reads the DKA format; other formats need their columns mapped to the same table.
+3. Put the plant's documents in `docs/` and run `python -m app.retrieval.ingest`.
+4. Update the plant name in the assistant's instructions (`app/agent.py`) and on the page (`app/static`).
+
+## Putting it online
+
+The `Dockerfile` builds the web server and `fly.toml` deploys it to [Fly.io](https://fly.io). Set these as secrets:
+
+- `ANTHROPIC_API_KEY`
+- `DATABASE_URL`
+- `DEMO_PASSWORD`: visitors need it to sign in. Ten wrong tries block that address for 15 minutes.
+
+`DEMO_DAILY_QUESTION_LIMIT` (default 200) caps the questions answered each day, so costs stay predictable.
 
 ## Use the tools from other AI apps (MCP)
-
-The six tools also run as an MCP server, so Claude Desktop, Claude Code or any MCP client can use them directly:
 
 ```sh
 python -m app.mcp_server            # for desktop apps
@@ -84,4 +101,4 @@ The two question sets call the real API and cost about US$3 together.
 
 ## Data
 
-Plant data is provided by the [DKA Solar Centre](https://dkasolarcentre.com.au/) and is not included in this repository. Read their [terms](https://dkasolarcentre.com.au/download/terms-conditions) before using or sharing it.
+The example data is provided by the [DKA Solar Centre](https://dkasolarcentre.com.au/) and is not included in this repository. Read their [terms](https://dkasolarcentre.com.au/download/terms-conditions) before using or sharing it.
